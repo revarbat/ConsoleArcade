@@ -1,6 +1,6 @@
 //! The over-the-shoulder 3D view. The camera sits half a square behind the player,
 //! so slice 0 is the player's own square and slices 1..4 are ahead of it.
-use super::map::Map;
+use super::map::{Cell, Map};
 use crate::common::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -110,6 +110,15 @@ impl Pen<'_> {
         for x in g.x(-0.5, z).round() as i32..g.x(0.5, z).round() as i32 { self.plot(x, y, '_', 238); }
     }
 
+    /// Stairs down on the floor between distances zn and zf.
+    fn stairs(&mut self, zn: f32, zf: f32) {
+        let g = self.g;
+        for y in g.floor(zf).round() as i32..=g.floor(zn).round() as i32 {
+            let z = g.hf / (y as f32 - g.y0).max(0.5); // the floor's distance on this row
+            for x in g.x(-0.35, z).round() as i32..=g.x(0.35, z).round() as i32 { self.plot(x, y, '=', C_GOLD); }
+        }
+    }
+
     fn sprite(&mut self, sp: &Sprite, d: i32, lat: i32) {
         let g = self.g;
         let z = d as f32 + CAM + 0.5;
@@ -156,6 +165,7 @@ pub fn draw_view(scr: &mut Screen, map: &Map, pos: (i32, i32), dir: Dir, sprites
     for d in (-1..=last).rev() {
         let (zn, zf) = (d as f32 + CAM, d as f32 + CAM + 1.0);
         pen.floor_line(zf);
+        if map.get(at(d, 0).0, at(d, 0).1) == Cell::Stairs { pen.stairs(zn, zf); }
         for lat in [-1, 1] {
             // behind the player: if we stand with our back to a wall, show walls on both sides
             if !open(d, lat) || (d < 0 && !open(d, 0)) { pen.side(lat as f32, zn, zf); }
@@ -171,7 +181,6 @@ pub fn draw_view(scr: &mut Screen, map: &Map, pos: (i32, i32), dir: Dir, sprites
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::map::Cell;
 
     fn map_from(rows: &[&str]) -> Map {
         let mut m = Map::new(rows[0].len() as i32, rows.len() as i32);
@@ -196,6 +205,14 @@ mod tests {
         let off = 0.5 * g.f / (2.5 + CAM);
         assert_eq!(scr.get((g.cx + off) as usize, row), '▒', "right opening shows the far wall across it");
         assert_eq!(scr.get((g.cx - off) as usize, row), '░', "left is a side wall");
+    }
+
+    #[test]
+    fn stairs_show_on_the_floor() {
+        let m = map_from(&["###", "#>#", "#.#", "###"]);
+        let mut scr = Screen::new(60, 20);
+        draw_view(&mut scr, &m, (1, 2), Dir::N, &[], 0);
+        assert!(scr.text().contains("==="), "stairs one square ahead");
     }
 
     #[test]

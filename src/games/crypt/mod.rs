@@ -269,24 +269,30 @@ impl Crypt {
     fn fly(&mut self) {
         let mut i = 0;
         while i < self.missiles.len() {
+            if self.strike(i) { continue; } // something walked into it
             let ms = &mut self.missiles[i];
             if ms.cd > 0 { ms.cd -= 1; i += 1; continue; }
             ms.cd = MISSILE_FRAMES;
             (ms.x, ms.y) = (ms.x + ms.d.0, ms.y + ms.d.1);
-            let (x, y, dmg, mine) = (ms.x, ms.y, ms.dmg, ms.mine);
-            let target = if mine { self.monster_at(x, y) } else { None };
-            if !self.map.open(x, y) {
-                self.missiles.remove(i);
-            } else if let Some(t) = target {
-                self.missiles.remove(i);
-                self.hit_monster(t, dmg);
-            } else if !mine && (x, y) == self.pos {
-                let d = self.missiles.remove(i).d;
-                self.hit_player(dmg, (x - d.0, y - d.1)); // it came from the square behind it
-            } else {
-                i += 1;
-            }
+            if !self.map.open(ms.x, ms.y) { self.missiles.remove(i); continue; }
+            if !self.strike(i) { i += 1; }
         }
+    }
+
+    /// Missile i hits whatever shares its square. True if it was used up.
+    fn strike(&mut self, i: usize) -> bool {
+        let ms = &self.missiles[i];
+        let (x, y, d, dmg) = (ms.x, ms.y, ms.d, ms.dmg);
+        if ms.mine {
+            let Some(t) = self.monster_at(x, y) else { return false };
+            self.missiles.remove(i);
+            self.hit_monster(t, dmg);
+        } else {
+            if (x, y) != self.pos { return false; }
+            self.missiles.remove(i);
+            self.hit_player(dmg, (x - d.0, y - d.1)); // it came from the square behind it
+        }
+        true
     }
 
     fn pick_up(&mut self) {
@@ -516,6 +522,16 @@ mod tests {
         g.update(&mut vec![]);
         assert!(g.hp < 20, "it hits us");
         assert_eq!(g.warn.map(|w| w.0), Some(Side::Behind));
+    }
+
+    #[test]
+    fn walking_into_an_arrow_hurts() {
+        let mut g = on(&["###", "#.#", "#.#", "#.#", "###"], 1, 3);
+        g.missiles.push(Missile { x: 1, y: 2, d: (0, 1), dmg: 2, mine: false, fire: false, cd: 1 });
+        g.key(Key::Up); // onto the arrow's square
+        for _ in 0..4 { g.update(&mut vec![]); }
+        assert_eq!(g.hp, 18);
+        assert!(g.missiles.is_empty());
     }
 
     #[test]
