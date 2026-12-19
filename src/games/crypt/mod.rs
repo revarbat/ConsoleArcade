@@ -12,7 +12,7 @@ pub const INFO: Info = Info {
     name: "Crypt",
     logo,
     tagline: "crawl the crypt, slay what lurks, find the stairs down",
-    help: "arrows move  space sword  f fireball  m map  > stairs",
+    help: "arrows move  A D strafe  space sword  f fireball  m map",
     make: |w, h, seed| Box::new(Crypt::new(w, h, seed)),
 };
 
@@ -369,11 +369,10 @@ impl Crypt {
         v
     }
 
-    /// One step forward (1) or back (-1), unless a wall is in the way.
-    fn walk(&mut self, by: i32) {
+    /// One step along `d` (a unit vector), unless a wall is in the way.
+    fn walk(&mut self, d: (i32, i32)) {
         if self.step_cd > 0 { return; }
-        let f = self.dir.step();
-        let to = (self.pos.0 + f.0 * by, self.pos.1 + f.1 * by);
+        let to = (self.pos.0 + d.0, self.pos.1 + d.1);
         if !self.map.open(to.0, to.1) || self.monster_at(to.0, to.1).is_some() { return; }
         self.pos = to;
         self.step_cd = STEP_FRAMES;
@@ -428,8 +427,10 @@ impl Game for Crypt {
             return;
         }
         match k {
-            Key::Up => self.walk(1),
-            Key::Down => self.walk(-1),
+            Key::Up => self.walk(self.dir.step()),
+            Key::Down => self.walk(self.dir.right().right().step()),
+            Key::Char(b'A') => self.walk(self.dir.left().step()), // strafe; Shift+Left sends this too
+            Key::Char(b'D') => self.walk(self.dir.right().step()),
             Key::Left => self.turn_to(false),
             Key::Right => self.turn_to(true),
             Key::Char(b'm') => self.show_map = true,
@@ -559,6 +560,16 @@ mod tests {
     }
 
     #[test]
+    fn strafe_keeps_facing() {
+        let mut g = on(&["#####", "#...#", "#####"], 2, 1);
+        g.key(Key::Char(b'A'));
+        assert_eq!((g.pos, g.dir), ((1, 1), Dir::N), "facing north, strafe left = west");
+        g.step_cd = 0;
+        g.key(Key::Char(b'D'));
+        assert_eq!(g.pos, (2, 1));
+    }
+
+    #[test]
     fn sword_kills_rat() {
         let mut g = on(&["###", "#.#", "#.#", "###"], 1, 2);
         put(&mut g, Kind::Rat, 1, 1);
@@ -628,7 +639,7 @@ mod tests {
     #[test]
     fn random_play_does_not_panic() {
         // mashing keys at odd window sizes, including resizes mid-turn and with the map open
-        let keys = [Key::Up, Key::Down, Key::Left, Key::Right, Key::Char(b' '), Key::Char(b'f'), Key::Char(b'm'), Key::Char(b'>')];
+        let keys = [Key::Up, Key::Down, Key::Left, Key::Right, Key::Char(b'A'), Key::Char(b'D'), Key::Char(b' '), Key::Char(b'f'), Key::Char(b'm'), Key::Char(b'>')];
         for seed in 1..6 {
             let mut g = Crypt::new(60, 20, seed);
             let mut rng = Rng::new(seed);

@@ -32,12 +32,13 @@ The games run on macOS and Linux. They do not run on Windows, because they use `
 
 ## Play
 
-Choose a game with ↑ ↓ and press Space or Enter. Each game has its own title screen and its own high score table.
+Choose a game with ↑ ↓ (or `w` `s`) and press Space or Enter. Each game has its own title screen and its own high score table.
 
 These keys work in every game:
 
 | Key | Action |
 |-----|--------|
+| `w` `a` `s` `d` | Same as the arrows ↑ ← ↓ → |
 | Space | Start (on a title screen) |
 | `p` | Pause / resume |
 | `q` | Back: game → title screen → menu → quit |
@@ -53,7 +54,7 @@ These keys work in every game:
 | **Vortex** | Ride the rim of a tube and shoot what climbs up out of it. | ← → move, Space fire, `b` zapper (once a level) |
 | **Armada** | A fleet marches across and down. Hide behind the bunkers and shoot back. | ← → move, Space fire |
 | **Swarm** | A swarm flies into formation, then dives at you. A diving commander `<#>` shields its escorts: hit it first. | ← → move, Space fire |
-| **Crypt** | Crawl a dungeon seen over your shoulder in 3D. Fight what lurks and find the stairs `>` down. | ↑ ↓ step, ← → turn, Space sword, `f` fireball, `m` map, `>` stairs |
+| **Crypt** | Crawl a dungeon seen over your shoulder in 3D. Fight what lurks and find the stairs `>` down. | ↑ ↓ step, ← → turn, Shift+← → or `A` `D` strafe, Space sword, `f` fireball, `m` map, `>` stairs |
 
 Terminals do not send a key-release signal. So a held key repeats after a short delay, and in some games (Sentinel, Meteors) your ship slides to a stop when you let go.
 

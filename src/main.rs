@@ -26,7 +26,7 @@ fn menu(ctx: &mut Ctx) {
     loop {
         let Some(keys) = ctx.frame() else { return };
         for k in keys {
-            match k {
+            match k.wasd() {
                 Key::Up => sel = (sel + games.len() - 1) % games.len(),
                 Key::Down => sel = (sel + 1) % games.len(),
                 Key::Char(b' ' | b'\r') => {
@@ -48,7 +48,7 @@ fn menu(ctx: &mut Ctx) {
             let col = if i == sel { if tick / 8 % 2 == 0 { C_YELLOW } else { C_ORANGE } } else { C_TEXT };
             scr.put_center(10 + i as i32, &line, col);
         }
-        scr.put_center(scr.h as i32 - 2, "arrows choose   space play   q quit", C_DIM);
+        scr.put_center(scr.h as i32 - 2, "arrows/ws choose   space play   q quit", C_DIM);
         ctx.present(&[]);
     }
 }

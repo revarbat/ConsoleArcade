@@ -9,6 +9,20 @@ use std::sync::mpsc::{self, Receiver};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key { Up, Down, Left, Right, Char(u8) }
 
+impl Key {
+    /// W A S D as the arrows. Not done in parse_keys: typing initials needs the letters.
+    /// Capital A and D stay letters: Crypt strafes with them (and with Shift+arrows).
+    pub fn wasd(self) -> Key {
+        match self {
+            Key::Char(b'w' | b'W') => Key::Up,
+            Key::Char(b'a') => Key::Left,
+            Key::Char(b's' | b'S') => Key::Down,
+            Key::Char(b'd') => Key::Right,
+            k => k,
+        }
+    }
+}
+
 pub fn stty(args: &[&str]) -> String {
     let out = Command::new("stty").args(args).stdin(Stdio::inherit()).output().expect("stty failed");
     String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -90,12 +104,19 @@ fn parse_keys(buf: &[u8]) -> Vec<Key> {
     let mut i = 0;
     while i < buf.len() {
         if buf[i] == 0x1b && i + 2 < buf.len() && (buf[i + 1] == b'[' || buf[i + 1] == b'O') {
-            i += 2;
-            match buf[i] {
-                b'A' => keys.push(Key::Up),
-                b'B' => keys.push(Key::Down),
-                b'C' => keys.push(Key::Right),
-                b'D' => keys.push(Key::Left),
+            // ESC [ params final: params like "1;2" carry the modifier (2 = Shift)
+            let start = i + 2;
+            i = start;
+            while i + 1 < buf.len() && (buf[i].is_ascii_digit() || buf[i] == b';') { i += 1; }
+            let shift = buf[start..i].ends_with(b";2");
+            match (buf[i], shift) {
+                (b'A', _) => keys.push(Key::Up),
+                (b'B', _) => keys.push(Key::Down),
+                (b'C', false) => keys.push(Key::Right),
+                (b'D', false) => keys.push(Key::Left),
+                // ponytail: Shift+Left/Right come in as the letters A/D, so they strafe like Crypt's capital A/D
+                (b'C', true) => keys.push(Key::Char(b'D')),
+                (b'D', true) => keys.push(Key::Char(b'A')),
                 _ => {}
             }
         } else if buf[i] != 0x1b {
@@ -113,5 +134,18 @@ mod tests {
     #[test]
     fn arrows_and_letters() {
         assert_eq!(parse_keys(b"\x1b[A \x1bOCq"), vec![Key::Up, Key::Char(b' '), Key::Right, Key::Char(b'q')]);
+    }
+
+    #[test]
+    fn wasd_is_arrows() {
+        let keys: Vec<Key> = parse_keys(b"wasdWSADx").into_iter().map(Key::wasd).collect();
+        assert_eq!(keys, vec![Key::Up, Key::Left, Key::Down, Key::Right, Key::Up, Key::Down,
+            Key::Char(b'A'), Key::Char(b'D'), Key::Char(b'x')]);
+    }
+
+    #[test]
+    fn shift_arrows() {
+        assert_eq!(parse_keys(b"\x1b[1;2D\x1b[1;2C\x1b[1;2Aq"),
+            vec![Key::Char(b'A'), Key::Char(b'D'), Key::Up, Key::Char(b'q')]);
     }
 }

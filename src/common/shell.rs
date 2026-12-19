@@ -15,7 +15,7 @@ const FRAME: Duration = Duration::from_millis(33); // ~30 frames a second
 /// One game. The shell calls key() for each key press (never p, q or Ctrl-C: the shell
 /// owns those), then update() and draw() once per frame, ~30 times a second.
 pub trait Game {
-    /// A key press during play. Arrows are Key::Up..Right; space is Key::Char(b' ').
+    /// A key press during play. Arrows (and W A S D) are Key::Up..Right; space is Key::Char(b' ').
     fn key(&mut self, k: Key);
     /// Advance one frame. Push sounds to `sfx`. Keep animating (explosions) after over().
     fn update(&mut self, sfx: &mut Vec<Sfx>);
@@ -141,7 +141,7 @@ fn title(info: &Info, ctx: &mut Ctx, table: &Table) -> Option<bool> {
         draw_scores(scr, table, 9, scr.h.saturating_sub(14));
         let h = scr.h as i32;
         scr.put_center(h - 3, info.help, C_TEXT);
-        scr.put_center(h - 2, "p pause   q back", C_DIM);
+        scr.put_center(h - 2, "wasd = arrows   p pause   q back", C_DIM);
         scr.put_center(h - 1, "press SPACE to start", if tick / 8 % 2 == 0 { C_YELLOW } else { C_ORANGE });
         ctx.present(&[]);
     }
@@ -188,7 +188,7 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
                     (over_for, paused) = (0, false);
                     sfx.push(Sfx::Start);
                 }
-                k if !paused && over_for == 0 => g.key(k),
+                k if !paused && over_for == 0 => g.key(k.wasd()),
                 _ => {}
             }
         }
