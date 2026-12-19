@@ -1,5 +1,5 @@
 [package]
-name = "defender"
+name = "console-arcade"
 version = "0.1.0"
 edition = "2021"
 

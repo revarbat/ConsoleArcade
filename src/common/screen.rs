@@ -1,0 +1,170 @@
+//! The text screen games draw into, the colour palette, and big title letters.
+
+// xterm 256-colour palette numbers. Use these, so 16-colour terminals get a good match (basic_color).
+pub const C_TEXT: u8 = 252;
+pub const C_DIM: u8 = 242;
+pub const C_WHITE: u8 = 231;
+pub const C_CYAN: u8 = 51;
+pub const C_LIGHT_CYAN: u8 = 87;
+pub const C_BLUE: u8 = 27;
+pub const C_RED: u8 = 196;
+pub const C_ORANGE: u8 = 208;
+pub const C_YELLOW: u8 = 226;
+pub const C_GOLD: u8 = 220;
+pub const C_GREEN: u8 = 46;
+pub const C_DARK_GREEN: u8 = 28;
+pub const C_MAGENTA: u8 = 201;
+pub const C_PURPLE: u8 = 129;
+pub const C_PINK: u8 = 213;
+pub const C_BROWN: u8 = 130;
+/// Earth / hills from dark to light.
+pub const C_EARTH: [u8; 5] = [94, 130, 166, 172, 214];
+pub const C_RAINBOW: [u8; 6] = [196, 208, 226, 46, 51, 201];
+
+/// Nearest of the 16 basic ANSI colours for each palette colour, for terminals without 256 colours.
+pub fn basic_color(c: u8) -> u8 {
+    match c {
+        C_RED => 91,
+        C_ORANGE | C_GOLD | 94 | C_BROWN | 166 => 33, // yellow-brown
+        C_YELLOW | 172 | 214 => 93,
+        C_GREEN => 92,
+        C_DARK_GREEN => 32,
+        C_MAGENTA | C_PINK => 95,
+        C_PURPLE => 35,
+        C_CYAN | C_LIGHT_CYAN => 96,
+        C_BLUE => 94,
+        C_WHITE => 97,
+        C_DIM => 90,
+        _ => 37,
+    }
+}
+
+/// A grid of coloured characters. (0, 0) is the top-left cell.
+pub struct Screen {
+    pub w: usize,
+    pub h: usize,
+    cells: Vec<(char, u8)>,
+    /// Draw the whole frame in reverse video (a flash).
+    pub invert: bool,
+}
+
+impl Screen {
+    pub fn new(w: usize, h: usize) -> Screen {
+        Screen { w, h, cells: vec![(' ', C_TEXT); w * h], invert: false }
+    }
+
+    pub fn clear(&mut self) {
+        self.cells.fill((' ', C_TEXT));
+        self.invert = false;
+    }
+
+    /// Writes s from (x, y) to the right. Parts off the screen are cut off.
+    pub fn put(&mut self, x: i32, y: i32, s: &str, col: u8) {
+        if y < 0 || y as usize >= self.h { return; }
+        for (k, ch) in s.chars().enumerate() {
+            let x = x + k as i32;
+            if x >= 0 && (x as usize) < self.w { self.cells[y as usize * self.w + x as usize] = (ch, col); }
+        }
+    }
+
+    /// Column that centres s.
+    pub fn center(&self, s: &str) -> i32 { (self.w as i32 - s.chars().count() as i32) / 2 }
+
+    pub fn put_center(&mut self, y: i32, s: &str, col: u8) { self.put(self.center(s), y, s, col); }
+
+    /// Blanks a rectangle (for panels drawn over a game).
+    pub fn fill(&mut self, x: i32, y: i32, w: usize, h: usize) {
+        let blank = " ".repeat(w);
+        for r in 0..h as i32 { self.put(x, y + r, &blank, C_TEXT); }
+    }
+
+    #[allow(dead_code)]
+    pub fn get(&self, x: usize, y: usize) -> char { self.cells[y * self.w + x].0 }
+
+    /// The screen as plain text, one line per row (for tests).
+    #[allow(dead_code)]
+    pub fn text(&self) -> String {
+        self.cells.chunks(self.w).map(|r| r.iter().map(|c| c.0).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// ANSI text for the whole frame. Only emits a colour code when the colour changes.
+    pub fn render(&self, colors: u16) -> String {
+        let mut out = String::from(if self.invert { "\x1b[H\x1b[7m" } else { "\x1b[H\x1b[27m" });
+        let mut cur = None;
+        for (r, row) in self.cells.chunks(self.w).enumerate() {
+            if r > 0 { out.push_str("\r\n"); }
+            for &(ch, col) in row {
+                if colors > 0 && cur != Some(col) {
+                    if colors >= 256 { out.push_str(&format!("\x1b[38;5;{}m", col)); } else { out.push_str(&format!("\x1b[{}m", basic_color(col))); }
+                    cur = Some(col);
+                }
+                out.push(ch);
+            }
+        }
+        out
+    }
+
+    /// Twinkling stars behind title screens and menus.
+    pub fn stars(&mut self, tick: u64) {
+        let mut r = 0x9E37_79B9_7F4A_7C15u64;
+        for i in 0..(self.w * self.h / 40) as u64 {
+            r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+            let (x, y) = ((r % self.w as u64) as i32, ((r >> 20) % self.h as u64) as i32);
+            let bright = (tick / 8 + i) % 7 == 0;
+            self.put(x, y, if bright { "*" } else { "." }, if bright { C_WHITE } else { C_DIM });
+        }
+    }
+}
+
+/// Big 4-row title letters. Knows A C D E I L N O R S T and space; other letters print small.
+pub fn big_text(s: &str) -> Vec<String> {
+    let glyph = |c: char| -> Option<[&'static str; 4]> {
+        Some(match c {
+            'A' => ["   _   ", "  /_\\  ", " / _ \\ ", "/_/ \\_\\"],
+            'C' => ["  ___ ", " / __|", "| (__ ", " \\___|"],
+            'D' => [" ___  ", "|   \\ ", "| |) |", "|___/ "],
+            'E' => [" ___ ", "| __|", "| _| ", "|___|"],
+            'I' => [" ___ ", "|_ _|", " | | ", "|___|"],
+            'L' => [" _    ", "| |   ", "| |__ ", "|____|"],
+            'N' => [" _  _ ", "| \\| |", "| .` |", "|_|\\_|"],
+            'O' => ["  ___  ", " / _ \\ ", "| (_) |", " \\___/ "],
+            'R' => [" ___ ", "| _ \\", "|   /", "|_|_\\"],
+            'S' => [" ___ ", "/ __|", "\\__ \\", "|___/"],
+            'T' => [" _____ ", "|_   _|", "  | |  ", "  |_|  "],
+            ' ' => ["  ", "  ", "  ", "  "],
+            _ => return None,
+        })
+    };
+    (0..4).map(|row| {
+        s.chars().map(|c| match glyph(c) {
+            Some(g) => g[row].to_string(),
+            None => if row == 2 { c.to_string() } else { " ".into() },
+        }).collect::<Vec<_>>().join(" ")
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_palette_colour_has_a_basic_fallback() {
+        let all = [C_DIM, C_WHITE, C_CYAN, C_LIGHT_CYAN, C_BLUE, C_RED, C_ORANGE, C_YELLOW, C_GOLD, C_GREEN,
+            C_DARK_GREEN, C_MAGENTA, C_PURPLE, C_PINK, C_BROWN];
+        for c in all.iter().chain(&C_EARTH).chain(&C_RAINBOW) { assert_ne!(basic_color(*c), 37, "colour {} falls back to plain white", c); }
+    }
+
+    #[test]
+    fn big_text_rows_line_up() {
+        let rows = big_text("CONSOLE ARCADE SENTINEL");
+        assert!(rows.iter().all(|r| r.chars().count() == rows[0].chars().count()));
+    }
+
+    #[test]
+    fn put_clips_at_the_edges() {
+        let mut s = Screen::new(5, 2);
+        s.put(-2, 0, "abcdefgh", C_TEXT);
+        s.put(0, 5, "zz", C_TEXT);
+        assert_eq!(s.text(), "cdefg\n     ");
+    }
+}
