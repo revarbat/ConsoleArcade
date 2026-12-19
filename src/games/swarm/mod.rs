@@ -25,6 +25,7 @@ const FW: f32 = 60.0; // playfield width; fixed (and centred) so a resize keeps 
 const BONUS_EVERY: u32 = 20_000;
 const ROWS: [usize; 4] = [4, 8, 10, 10]; // formation: commanders, spinners, mites, drones
 const CHALLENGE_N: u32 = 40;
+const GAP: u32 = 10; // frames between enemies in one fly-in stream; less and they bunch up in the turns
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind { Commander, Spinner, Mite, Drone }
@@ -58,6 +59,15 @@ fn bez(s: &Seg, t: f32) -> P {
     (k.iter().zip(s).map(|(k, p)| k * p.0).sum(), k.iter().zip(s).map(|(k, p)| k * p.1).sum())
 }
 
+/// On-screen speed of the curve at t (rows count double: cells are twice as tall as wide).
+fn bez_speed(s: &Seg, t: f32) -> f32 {
+    let u = 1.0 - t;
+    let k = [3.0 * u * u, 6.0 * u * t, 3.0 * t * t];
+    let dx: f32 = (0..3).map(|i| k[i] * (s[i + 1].0 - s[i].0)).sum();
+    let dy: f32 = (0..3).map(|i| k[i] * (s[i + 1].1 - s[i].1)).sum();
+    (dx * dx + 4.0 * dy * dy).sqrt()
+}
+
 /// Rough on-screen length. Rows count double: cells are twice as tall as wide.
 fn seg_len(s: &Seg) -> f32 {
     let d = |a: P, b: P| ((a.0 - b.0).powi(2) + (2.0 * (a.1 - b.1)).powi(2)).sqrt();
@@ -70,16 +80,20 @@ fn then(path: &mut Vec<Seg>, c2: P, end: P) {
     path.push([l[3], (2.0 * l[3].0 - l[2].0, 2.0 * l[3].1 - l[2].1), c2, end]);
 }
 
-/// A swoop in from the top (or side), with a loop. s = +1 or -1 mirrors it.
+/// A swoop in from the top or from the side. s = +1 flies on the right half, -1 on the left.
+/// Every control point stays on its own half, so the curve does too (a bezier stays inside its
+/// control points): the two mirrored streams never cross.
 fn fly_in(side: bool, s: f32, fh: f32) -> Vec<Seg> {
     let cx = FW / 2.0;
-    let mut p = if side {
-        vec![[(cx - s * 34.0, fh * 0.7), (cx - s * 15.0, fh * 0.7), (cx + s * 4.0, fh * 0.9), (cx + s * 11.0, fh * 0.6)]]
+    // No loops: a path that crosses itself makes enemies of one stream meet at the crossing.
+    // Top entries drop outside the formation (it is about 40 wide), so they never cut through
+    // enemies climbing to their slots. Both swoops end below the formation, climbing, then a
+    // short last curve goes up into the slot.
+    if side {
+        vec![[(cx + s * 34.0, fh * 0.7), (cx + s * 24.0, fh * 0.7), (cx + s * 4.0, fh * 0.9), (cx + s * 11.0, fh * 0.6)]]
     } else {
-        vec![[(cx - s * 4.0, -2.0), (cx - s * 4.0, fh * 0.45), (cx + s * 15.0, fh * 0.8), (cx + s * 18.0, fh * 0.5)]]
-    };
-    if side { then(&mut p, (cx + s * 2.0, fh * 0.2), (cx - s * 3.0, fh * 0.4)) } else { then(&mut p, (cx + s * 8.0, fh * 0.12), (cx + s * 5.0, fh * 0.35)) }
-    p
+        vec![[(cx + s * 26.0, -2.0), (cx + s * 26.0, fh * 0.5), (cx + s * 20.0, fh * 0.9), (cx + s * 10.0, fh * 0.6)]]
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -102,7 +116,10 @@ impl Enemy {
         let n = self.path.len();
         let seg = |i: usize| { let mut s = self.path[i]; if self.to_slot && i == n - 1 { s[3] = slot; } s };
         let i = (self.t as usize).min(n - 1);
-        self.t += speed / seg_len(&seg(i));
+        // step by the curve's local speed, so motion is steady along the whole curve
+        // (a fixed step per frame crawls where control points bunch up, and followers catch up)
+        let local = bez_speed(&seg(i), self.t.fract()).max(seg_len(&seg(i)) * 0.25);
+        self.t += (speed / local).min(0.25);
         if self.t as usize >= n {
             (self.x, self.y) = seg(n - 1)[3];
             return true;
@@ -156,24 +173,39 @@ impl Swarm {
         self.bullets.clear();
         let (ch, fh, cx) = (self.challenge(), self.fh, FW / 2.0);
         let n = if ch { CHALLENGE_N as usize } else { ROWS.iter().sum() };
-        self.enemies = (0..n).map(|i| {
-            // groups of 8 fly in one after another, as two mirrored streams
-            let (g, k) = (i / 8, i % 8);
-            let s = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let row_col = |i: usize| {
             let (mut row, mut col) = (0, i);
             while row < 3 && col >= ROWS[row] { col -= ROWS[row]; row += 1; }
+            (row, col)
+        };
+        // groups of 8 fly in one after another, as two mirrored streams, one on each half.
+        // Formation: fly in on the half where your slot is, so no one crosses the other stream,
+        // and inner slots first, so a follower never catches a leader still on its way out.
+        let stream: Vec<(usize, f32, f32)> = (0..n).map(|i| {
+            let k = (i % 8) as f32;
+            if ch { return (i / 8, if i % 2 == 0 { 1.0 } else { -1.0 }, k); }
+            let (row, col) = row_col(i);
+            let dx = self.slot(row, col).0 - cx;
+            (i / 8, if dx >= 0.0 { 1.0 } else { -1.0 }, dx.abs())
+        }).collect();
+        self.enemies = (0..n).map(|i| {
+            let (g, s, d) = stream[i];
+            let order = (0..n).filter(|&j| stream[j].0 == g && stream[j].1 == s && (stream[j].2, j) < (d, i)).count() as u32;
+            let (row, col) = row_col(i);
             let kind = if ch { [Kind::Drone, Kind::Mite, Kind::Spinner, Kind::Mite, Kind::Drone][g % 5] }
                 else { [Kind::Commander, Kind::Spinner, Kind::Mite, Kind::Drone][row] };
             let mut path = fly_in(g % 2 == 1, s, fh);
             if ch {
-                then(&mut path, (cx - s * 20.0, fh * 0.1), (cx - s * 40.0, -4.0));
+                then(&mut path, (cx + s * 20.0, fh * 0.1), (cx + s * 40.0, -4.0)); // out on its own side
             } else {
+                // a short, direct last curve up into the slot: a wide swing would cross the neighbours' curves
                 let (sx, sy) = self.slot(row, col);
-                then(&mut path, (sx, sy + 4.0), (sx, sy));
+                let l = path[path.len() - 1];
+                path.push([l[3], (l[3].0 + 0.3 * (l[3].0 - l[2].0), l[3].1 + 0.3 * (l[3].1 - l[2].1)), (sx, sy + 2.0), (sx, sy)]);
             }
             let (x, y) = path[0][0];
             let hp = if kind == Kind::Commander { 2 } else { 1 };
-            Enemy { kind, hp, row, col, x, y, st: St::Wait(40 + g as u32 * 80 + (k as u32 / 2) * 6), path, t: 0.0, to_slot: !ch, lead: None, alive: true }
+            Enemy { kind, hp, row, col, x, y, st: St::Wait(if g == 0 { 40 } else { 15 } + order * GAP), path, t: 0.0, to_slot: !ch, lead: None, alive: true }
         }).collect();
     }
 
@@ -310,11 +342,21 @@ impl Game for Swarm {
         let slots: Vec<P> = self.enemies.iter().map(|e| self.slot(e.row, e.col)).collect();
         let speed = (0.9 + 0.05 * self.stage as f32).min(1.5);
         let fire = if ch { 0.0 } else { 0.015 + 0.004 * self.stage as f32 };
+        // A fly-in group (8 enemies) starts its countdown only once every enemy of the group before
+        // is on its last curve up into the formation (challenge stage: has left), so groups never
+        // meet, whatever the window height or speed.
+        let groups = self.enemies.len().div_ceil(8);
+        let mut released = vec![true; groups];
+        for g in 1..groups {
+            released[g] = released[g - 1] && self.enemies[(g - 1) * 8..(g * 8).min(self.enemies.len())].iter()
+                .all(|e| !e.alive || !matches!(e.st, St::Wait(_) | St::Fly) || (!ch && e.t >= (e.path.len() - 1) as f32));
+        }
         for (j, &slot) in slots.iter().enumerate() {
             let e = &mut self.enemies[j];
             if !e.alive { continue; }
             match e.st {
-                St::Wait(n) => e.st = if n <= 1 { St::Fly } else { St::Wait(n - 1) },
+                St::Wait(n) if released[j / 8] => e.st = if n <= 1 { St::Fly } else { St::Wait(n - 1) },
+                St::Wait(_) => {}
                 St::Fly | St::Dive => {
                     if e.follow(slot, speed) {
                         if e.st == St::Dive { (e.x, e.y, e.st, e.lead) = (slot.0, -2.0, St::Return, None); } // back in from the top
@@ -450,6 +492,37 @@ mod tests {
         let e = &g.enemies[0];
         assert_eq!(e.st, St::Home);
         assert_eq!((e.x, e.y), g.slot(e.row, e.col));
+    }
+
+    /// Most enemy sprites that overlap (same row, less than 3 columns apart) at once while flying in.
+    fn worst_fly_in_overlap(g: &mut Swarm) -> usize {
+        let (mut worst, stage) = (0, g.stage);
+        for _ in 0..1500 {
+            g.update(&mut vec![]);
+            if g.stage != stage { break; } // only this stage's fly-in
+            let fly: Vec<(i32, i32)> = g.enemies.iter().filter(|e| e.alive && e.st == St::Fly)
+                .map(|e| (e.x.round() as i32, e.y.round() as i32)).collect();
+            let n = (0..fly.len()).flat_map(|i| (i + 1..fly.len()).map(move |j| (i, j)))
+                .filter(|&(i, j)| fly[i].1 == fly[j].1 && (fly[i].0 - fly[j].0).abs() < 3).count();
+            worst = worst.max(n);
+            if g.enemies.iter().all(|e| e.st == St::Home) { break; }
+        }
+        worst
+    }
+
+    #[test]
+    fn fly_in_streams_never_overlap() {
+        // early, mid and top-speed stages, the first challenge stage, at small, normal and tall windows
+        for h in [20, 24, 50] {
+            for stage in [1, 3, 5, 9, 14] {
+                let mut g = Swarm::new(80, h, 1);
+                g.lives = 99;
+                g.stage = stage - 1;
+                g.start_stage();
+                g.dive_cd = i32::MAX; // nobody dives, so only fly-in is measured
+                assert_eq!(worst_fly_in_overlap(&mut g), 0, "window height {}, stage {}", h, stage);
+            }
+        }
     }
 
     #[test]
