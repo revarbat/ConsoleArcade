@@ -2,7 +2,7 @@
 // Raw mode via `stty`, drawing via ANSI escapes. macOS/Linux only.
 // Sound via rodio (feature "sound", on by default); terminal bell when there is no sound.
 use std::f32::consts::TAU;
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
@@ -12,6 +12,24 @@ const MAX_V: f32 = 2.5;
 const FRICTION: f32 = 0.95;
 const HUMANS: usize = 10;
 const BONUS_EVERY: u32 = 10_000;
+
+// xterm 256-colour palette numbers
+const C_TEXT: u8 = 252;
+const C_DIM: u8 = 242;
+const C_WHITE: u8 = 231;
+const C_HUD: u8 = 51; // cyan
+const C_FRAME: u8 = 27; // blue
+const C_RED: u8 = 196;
+const C_ORANGE: u8 = 208;
+const C_YELLOW: u8 = 226;
+const C_GOLD: u8 = 220;
+const C_LANDER: u8 = 46; // green
+const C_MUTANT: u8 = 201; // magenta
+const C_MUTANT2: u8 = 129; // purple
+const C_BULLET: u8 = 213; // pink
+const C_HUMAN: u8 = 87; // light cyan
+const C_HILLS: [u8; 5] = [94, 130, 166, 172, 214]; // brown valleys to orange peaks
+const C_RAINBOW: [u8; 6] = [196, 208, 226, 46, 51, 201];
 const WORLD: usize = 480; // columns before the world wraps around; fixed so a window resize keeps the game going
 const MIN_W: usize = 60;
 const MIN_H: usize = 16;
@@ -209,6 +227,7 @@ struct Game {
     score: u32, next_bonus: u32, lives: u32, bombs: u32, wave: u32,
     dead: i32, flash: i32, sfx: Vec<Sfx>, over: bool,
     table: Vec<(u32, String)>, name: Option<String>, // high scores; name = initials being typed after game over
+    colors: u16, // 256, 16 or 0: what the terminal can show (see check_tty)
     tick: u64, rng: Rng,
 }
 
@@ -225,7 +244,8 @@ impl Game {
             w, sw, sh, top, bot, terrain, ship, dir: 1.0, cam: w - sw as f32 * 0.3,
             lasers: vec![], enemies: vec![], bullets: vec![], sparks: vec![], humans: vec![],
             score: 0, next_bonus: BONUS_EVERY, lives: 3, bombs: 3, wave: 0,
-            dead: 0, flash: 0, sfx: vec![], over: false, table: vec![], name: None, tick: 0, rng: Rng(seed | 1),
+            dead: 0, flash: 0, sfx: vec![], over: false, table: vec![], name: None,
+            colors: 256, tick: 0, rng: Rng(seed | 1),
         };
         g.spawn_wave();
         g
@@ -488,7 +508,8 @@ impl Game {
 
     fn draw(&self) -> String {
         let (sw, sh, w) = (self.sw, self.sh, self.w);
-        let mut buf = vec![(' ', 37u8); sw * sh];
+        // colours are xterm 256-colour numbers (see the C_* consts)
+        let mut buf = vec![(' ', C_TEXT); sw * sh];
         let mut put = |c: i32, r: i32, s: &str, col: u8| {
             for (k, ch) in s.chars().enumerate() {
                 let c = c + k as i32;
@@ -503,14 +524,14 @@ impl Game {
         let hi = self.table.first().map_or(0, |t| t.0).max(self.score);
         let hud = format!("SCORE {:06}  HI {:06}  SHIPS {}  BOMBS {}  HUMANS {}  WAVE {}",
             self.score, hi, self.lives, self.bombs, humans.len(), self.wave);
-        put(0, 0, &hud, 36);
+        put(0, 0, &hud, C_HUD);
         let map = |x: f32| (x / w * sw as f32) as i32;
-        put(map(self.cam), 1, "[", 90);
-        put(map(wrap(self.cam + sw as f32, w)), 1, "]", 90);
-        for h in &humans { put(map(h.x), 1, ".", 96); }
-        for e in &self.enemies { put(map(e.o.x), 1, "x", if e.mutant { 35 } else { 31 }); }
-        if self.alive() { put(map(self.ship.x), 1, "@", 37); }
-        put(0, 2, &"=".repeat(sw), 34);
+        put(map(self.cam), 1, "[", C_DIM);
+        put(map(wrap(self.cam + sw as f32, w)), 1, "]", C_DIM);
+        for h in &humans { put(map(h.x), 1, ".", C_HUMAN); }
+        for e in &self.enemies { put(map(e.o.x), 1, "x", if e.mutant { C_MUTANT } else { C_LANDER }); }
+        if self.alive() { put(map(self.ship.x), 1, "@", C_WHITE); }
+        put(0, 2, &"=".repeat(sw), C_FRAME);
 
         // terrain
         let ground = sh as i32 - 1;
@@ -519,57 +540,77 @@ impl Game {
             let x = (cam + c) % self.terrain.len();
             let (h, hn) = (self.terrain[x] as i32, self.terrain[(x + 1) % self.terrain.len()] as i32);
             let (row, ch) = if hn > h { (ground - h, "/") } else if hn < h { (ground - hn, "\\") } else { (ground - h, "_") };
-            put(c as i32, row, ch, 33);
+            put(c as i32, row, ch, C_HILLS[h.max(hn) as usize]); // darker low, brighter on peaks
         }
 
         for h in &humans {
-            let col = if h.state == H::Grabbed && blink { 31 } else { 96 };
+            let col = if h.state == H::Grabbed && blink { C_RED } else { C_HUMAN };
             put(scr(h.x), h.y.round() as i32, "Y", col);
         }
         for e in &self.enemies {
-            let (s, col) = if e.mutant { (if blink { "}X{" } else { "]X[" }, 35) } else { (if blink { "<o>" } else { "<O>" }, 32) };
-            put(scr(e.o.x), e.o.y.round() as i32, s, col);
+            let (x, y) = (scr(e.o.x), e.o.y.round() as i32);
+            if e.mutant {
+                put(x, y, if blink { "}X{" } else { "]X[" }, if blink { C_MUTANT } else { C_MUTANT2 });
+            } else {
+                put(x, y, "< >", C_LANDER);
+                put(x + 1, y, if blink { "o" } else { "O" }, C_YELLOW); // yellow eye
+            }
         }
-        for b in &self.bullets { put(scr(b.x), b.y.round() as i32, if blink { "*" } else { "+" }, 35); }
+        for b in &self.bullets { put(scr(b.x), b.y.round() as i32, if blink { "*" } else { "+" }, if blink { C_BULLET } else { C_WHITE }); }
         for l in &self.lasers {
+            // rainbow beam that ripples, like the arcade original
             let back = -l.vx.signum();
-            for k in (0..5).rev() { put(scr(l.x + back * k as f32), l.y as i32, if k == 0 { "=" } else { "-" }, if k == 0 { 37 } else { 36 }); }
+            for k in (0..5).rev() {
+                let col = if k == 0 { C_WHITE } else { C_RAINBOW[(k + self.tick as usize) % C_RAINBOW.len()] };
+                put(scr(l.x + back * k as f32), l.y as i32, if k == 0 { "=" } else { "-" }, col);
+            }
         }
-        for s in &self.sparks { put(scr(s.x), s.y.round() as i32, if s.life > 10 { "*" } else { "." }, if s.life % 2 == 0 { 33 } else { 31 }); }
+        for s in &self.sparks {
+            // white hot, then yellow, orange, red as it cools
+            let col = match s.life { 19.. => C_WHITE, 13..=18 => C_YELLOW, 7..=12 => C_ORANGE, _ => C_RED };
+            put(scr(s.x), s.y.round() as i32, if s.life > 10 { "*" } else { "." }, col);
+        }
 
         if self.alive() {
             let (x, y) = (scr(self.ship.x), self.ship.y as i32);
-            put(x, y, if self.dir > 0.0 { "-==>" } else { "<==-" }, 37);
-            if self.ship.vx.abs() > 0.5 && blink { put(if self.dir > 0.0 { x - 1 } else { x + 4 }, y, "~", 31); }
+            // red tail, white body, cyan nose
+            let (tail, nose) = if self.dir > 0.0 { (x, x + 3) } else { (x + 3, x) };
+            put(x + 1, y, "==", C_WHITE);
+            put(tail, y, "-", C_RED);
+            put(nose, y, if self.dir > 0.0 { ">" } else { "<" }, C_HUD);
+            if self.ship.vx.abs() > 0.5 { put(if self.dir > 0.0 { x - 1 } else { x + 4 }, y, "~", if blink { C_ORANGE } else { C_YELLOW }); }
         }
         let center = |s: &str| (sw as i32 - s.chars().count() as i32) / 2;
         if self.over {
             let a = "G A M E   O V E R";
-            put(center(a), 4, a, 31);
+            put(center(a), 4, a, C_RED);
             let (b, col) = match &self.name {
-                Some(n) => (format!("NEW HIGH SCORE!  Your initials: {:_<3}  (Enter = save)", n), 93),
-                None => ("space = play again    q = quit".to_string(), 37),
+                Some(n) => (format!("NEW HIGH SCORE!  Your initials: {:_<3}  (Enter = save)", n), if blink { C_YELLOW } else { C_ORANGE }),
+                None => ("space = play again    q = quit".to_string(), C_TEXT),
             };
             put(center(&b), 6, &b, col);
-            put(center("HIGH SCORES"), 8, "HIGH SCORES", 36);
+            put(center("HIGH SCORES"), 8, "HIGH SCORES", C_HUD);
             // as many rows as fit above the ground (6 on the smallest window)
             for (i, (score, name)) in self.table.iter().take(sh.saturating_sub(10)).enumerate() {
                 let line = format!("{:>2}. {:<3} {:>7}", i + 1, name, score);
-                put(center(&line), 9 + i as i32, &line, 37);
+                put(center(&line), 9 + i as i32, &line, if i == 0 { C_GOLD } else { C_TEXT });
             }
         } else if self.tick < 150 {
             let (a, b) = ("arrows move   space fire   b smart bomb   q quit", "save the humanoids Y from the landers <o>");
-            put(center(a), sh as i32 / 2 - 1, a, 37);
-            put(center(b), sh as i32 / 2 + 1, b, 96);
+            put(center(a), sh as i32 / 2 - 1, a, C_TEXT);
+            put(center(b), sh as i32 / 2 + 1, b, C_HUMAN);
         }
 
         // buffer -> one string; only emit a colour code when it changes. Smart bomb = inverted screen.
         let mut out = String::from(if self.flash % 2 == 1 { "\x1b[H\x1b[7m" } else { "\x1b[H\x1b[27m" });
-        let mut cur = 0u8;
+        let mut cur = None;
         for (r, row) in buf.chunks(sw).enumerate() {
             if r > 0 { out.push_str("\r\n"); }
             for &(ch, col) in row {
-                if col != cur { out.push_str(&format!("\x1b[{}m", col)); cur = col; }
+                if self.colors > 0 && cur != Some(col) {
+                    if self.colors >= 256 { out.push_str(&format!("\x1b[38;5;{}m", col)); } else { out.push_str(&format!("\x1b[{}m", basic_color(col))); }
+                    cur = Some(col);
+                }
                 out.push(ch);
             }
         }
@@ -577,7 +618,54 @@ impl Game {
     }
 }
 
+/// Nearest of the 16 basic ANSI colours for each palette colour, for terminals without 256 colours.
+fn basic_color(c: u8) -> u8 {
+    match c {
+        C_RED => 91,
+        C_ORANGE | C_GOLD | 94 | 130 | 166 => 33, // yellow-brown
+        C_YELLOW | 172 | 214 => 93,
+        C_LANDER => 92,
+        C_MUTANT | C_BULLET => 95,
+        C_MUTANT2 => 35,
+        C_HUD | C_HUMAN => 96,
+        C_FRAME => 94,
+        C_WHITE => 97,
+        C_DIM => 90,
+        _ => 37,
+    }
+}
+
+/// Checks the terminal can run the game. Ok = how many colours to use (256, 16 or 0).
+fn check_tty() -> Result<u16, String> {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err("Defender needs a terminal. Run it directly, without a pipe or a redirect.".into());
+    }
+    let term = std::env::var("TERM").unwrap_or_default();
+    // terminfo knows what TERM can do; `tput` reads it (ncurses, on macOS and Linux)
+    let tput = |args: &[&str]| Command::new("tput").args(args).output().ok();
+    let can_move_cursor = match tput(&["cup", "0", "0"]) {
+        Some(out) => out.status.success(),
+        None => !term.is_empty() && term != "dumb", // no tput: best guess from TERM
+    };
+    if !can_move_cursor {
+        return Err(format!("Your terminal type (TERM={:?}) can't move the cursor, so the game can't draw.\nTry: TERM=xterm-256color cargo run --release", term));
+    }
+    if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) { return Ok(0); } // no-color.org
+    if matches!(std::env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")) { return Ok(256); }
+    let n = tput(&["colors"]).and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i32>().ok());
+    Ok(match n {
+        Some(n) if n >= 256 => 256,
+        Some(n) if n >= 8 => 16,
+        Some(_) => 0,
+        None => if term.contains("256") { 256 } else { 16 },
+    })
+}
+
 fn main() {
+    let colors = match check_tty() {
+        Ok(c) => c,
+        Err(msg) => { eprintln!("{}", msg); std::process::exit(1); }
+    };
     // open audio before raw mode, so any ALSA warnings print as normal lines
     let audio = audio::Audio::new();
     let _term = Term(stty(&["-g"]));
@@ -610,6 +698,7 @@ fn main() {
     let seed = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let mut g = Game::new(sw.max(MIN_W), sh.max(MIN_H), seed());
     g.table = load_scores();
+    g.colors = colors;
     let frame = Duration::from_millis(33);
     let mut stdout = std::io::stdout();
     loop {
@@ -650,6 +739,7 @@ fn main() {
                     let table = std::mem::take(&mut g.table);
                     g = Game::new(sw.max(MIN_W), sh.max(MIN_H), seed());
                     g.table = table;
+                    g.colors = colors;
                 }
                 k => g.key(k),
             }
@@ -712,6 +802,12 @@ mod tests {
         for c in *b"ab\x7fcd!e\r" { g.type_name(c); }
         assert_eq!(g.name, None);
         assert_eq!(g.table, vec![(1234, "ACD".into())]);
+    }
+
+    #[test]
+    fn every_palette_colour_has_a_basic_fallback() {
+        let all = [C_DIM, C_WHITE, C_HUD, C_FRAME, C_RED, C_ORANGE, C_YELLOW, C_GOLD, C_LANDER, C_MUTANT, C_MUTANT2, C_BULLET, C_HUMAN];
+        for c in all.iter().chain(&C_HILLS).chain(&C_RAINBOW) { assert_ne!(basic_color(*c), 37, "colour {} falls back to plain white", c); }
     }
 
     #[test]

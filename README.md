@@ -64,6 +64,8 @@ The top 10 scores are saved in `~/.defender_scores`. When you get a high score, 
 
 ## Notes
 
+- At start, the game checks your terminal (using `tput`). It uses 256 colors if the terminal supports them, 16 colors if not, and no color on very old terminals. To turn off color, set `NO_COLOR=1`.
+- If the terminal cannot move the cursor (for example `TERM=dumb`), or if you run the game through a pipe, the game tells you why and stops.
 - Your terminal must be at least 60×16. If you make the window smaller while you play, the game pauses.
 - Most terminals do not send a key-release signal. So the ship slides to a stop slowly when you let go.
 - If there is no sound and no bell, turn on the audible bell in your terminal settings.
