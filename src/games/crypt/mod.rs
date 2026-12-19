@@ -131,15 +131,19 @@ impl Crypt {
 
     fn say(&mut self, s: &str) { self.msg = (s.to_string(), 90); }
 
-    /// Marks what the view shows as seen, for the map.
+    /// Marks what the view shows as seen, for the map: each row ahead, out to the first wall on each side.
     fn look(&mut self) {
         let (f, r) = (self.dir.step(), self.dir.right().step());
-        for d in -1..=5 {
-            for lat in -1..=1 {
-                let (x, y) = (self.pos.0 + f.0 * d + r.0 * lat, self.pos.1 + f.1 * d + r.1 * lat);
-                if self.map.inside(x, y) { self.map.seen[(y * self.map.w + x) as usize] = true; }
+        for d in 0..=view::DEPTH {
+            let (cx, cy) = (self.pos.0 + f.0 * d, self.pos.1 + f.1 * d);
+            for side in [-1, 1] {
+                for k in 0..=d + 2 {
+                    let (x, y) = (cx + r.0 * k * side, cy + r.1 * k * side);
+                    if self.map.inside(x, y) { self.map.seen[(y * self.map.w + x) as usize] = true; }
+                    if !self.map.open(x, y) { break; }
+                }
             }
-            if d > 0 && !self.map.open(self.pos.0 + f.0 * d, self.pos.1 + f.1 * d) { break; }
+            if !self.map.open(cx, cy) { break; }
         }
     }
 
