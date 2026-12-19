@@ -88,6 +88,14 @@ struct Item { x: i32, y: i32, loot: Loot }
 enum Side { Left, Right, Behind }
 const STEP_FRAMES: u32 = 5; // fastest walking pace, so a held key doesn't race
 // You, seen from behind. The last row repeats to make the body as tall as needed.
+const HERO_S: [&str; 6] = [
+    "    ,--.",
+    "   /    \\",
+    "   \\____/",
+    " .-'    '-.",
+    "/  :    :  \\",
+    "|  :    :  |",
+];
 const HERO_M: [&str; 8] = [
     "      ,---.",
     "     /     \\",
@@ -115,8 +123,12 @@ const HERO_L: [&str; 12] = [
 
 /// Your figure for a screen h rows high: its rows, and the column and row of the sword hand.
 fn hero_art(h: usize) -> (Vec<&'static str>, i32, i32) {
-    let (mut art, hand) = if h >= 30 { (HERO_L.to_vec(), (25, 8)) } else { (HERO_M.to_vec(), (15, 5)) };
-    let want = ((h - 2) as f32 * 0.4).ceil() as usize; // about 2/5 of the view
+    let (mut art, hand) = match h {
+        0..=29 => (HERO_S.to_vec(), (12, 4)),
+        30..=41 => (HERO_M.to_vec(), (15, 5)),
+        _ => (HERO_L.to_vec(), (25, 8)),
+    };
+    let want = ((h - 2) as f32 * 0.3).ceil() as usize; // about 3/10 of the view
     while art.len() < want { art.push(art[art.len() - 1]); }
     (art, hand.0, hand.1)
 }
@@ -588,8 +600,11 @@ mod tests {
 
     #[test]
     fn hero_is_big() {
-        // about 2/5 of the view's height, at any window size
-        for h in [20, 32, 60] { assert!(hero_art(h).0.len() as f32 >= (h - 2) as f32 * 0.38, "height {}", h); }
+        // about 3/10 of the view's height, at any window size
+        for h in [20, 32, 45, 60] {
+            let n = hero_art(h).0.len() as f32 / (h - 2) as f32;
+            assert!((0.27..0.36).contains(&n), "height {}: {}", h, n);
+        }
     }
 
     #[test]
