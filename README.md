@@ -1,6 +1,6 @@
 # Console Arcade
 
-Six arcade-style games drawn in text in your terminal, in color, with sound. Written in Rust.
+Seven arcade-style games drawn in text in your terminal, in color, with sound. Written in Rust.
 
 ```
              ___    ___    _  _   ___    ___    _      ___
@@ -53,6 +53,7 @@ These keys work in every game:
 | **Vortex** | Ride the rim of a tube and shoot what climbs up out of it. | ← → move, Space fire, `b` zapper (once a level) |
 | **Armada** | A fleet marches across and down. Hide behind the bunkers and shoot back. | ← → move, Space fire |
 | **Swarm** | A swarm flies into formation, then dives at you. A diving commander `<#>` shields its escorts: hit it first. | ← → move, Space fire |
+| **Crypt** | Crawl a dungeon seen over your shoulder in 3D. Fight what lurks and find the stairs `>` down. | ↑ ↓ step, ← → turn, Space sword, `f` fireball, `m` map, `>` stairs |
 
 Terminals do not send a key-release signal. So a held key repeats after a short delay, and in some games (Sentinel, Meteors) your ship slides to a stop when you let go.
 
@@ -65,7 +66,7 @@ Each game keeps its top 10 scores in `~/.console_arcade/<game>.scores`. When you
 - Your terminal must be at least 60×20. If you make the window smaller while you play, the game pauses.
 - At start, the arcade checks your terminal (using `tput`). It uses 256 colors if the terminal supports them, 16 colors if not, and no color on very old terminals. To turn off color, set `NO_COLOR=1`.
 - If the terminal cannot move the cursor (for example `TERM=dumb`), or if you run the arcade through a pipe, it tells you why and stops.
-- Burrow and Armada use a few block and symbol characters (█ ▓ ░ Θ). Use a UTF-8 terminal (all modern ones are).
+- Burrow, Armada and Crypt use a few block and symbol characters (█ ▓ ▒ ░ Θ). Use a UTF-8 terminal (all modern ones are).
 - If there is no sound and no bell, turn on the audible bell in your terminal settings.
 
 ## Code layout

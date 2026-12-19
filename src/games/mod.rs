@@ -10,4 +10,4 @@ pub mod armada;
 pub mod swarm;
 pub mod crypt;
 
-pub const ALL: [&Info; 6] = [&sentinel::INFO, &meteors::INFO, &burrow::INFO, &vortex::INFO, &armada::INFO, &swarm::INFO];
+pub const ALL: [&Info; 7] = [&sentinel::INFO, &meteors::INFO, &burrow::INFO, &vortex::INFO, &armada::INFO, &swarm::INFO, &crypt::INFO];
