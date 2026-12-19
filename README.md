@@ -52,7 +52,7 @@ These keys work in every game:
 | **Burrow** | Dig tunnels. Harpoon the critters and pump them until they pop, or drop rocks on them. | arrows dig, Space harpoon (again to pump) |
 | **Vortex** | Ride the rim of a tube and shoot what climbs up out of it. | ← → move, Space fire, `b` zapper (once a level) |
 | **Armada** | A fleet marches across and down. Hide behind the bunkers and shoot back. | ← → move, Space fire |
-| **Swarm** | A swarm flies into formation, then dives at you. | ← → move, Space fire |
+| **Swarm** | A swarm flies into formation, then dives at you. A diving commander `<#>` shields its escorts: hit it first. | ← → move, Space fire |
 
 Terminals do not send a key-release signal. So a held key repeats after a short delay, and in some games (Sentinel, Meteors) your ship slides to a stop when you let go.
 

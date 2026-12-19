@@ -237,6 +237,23 @@ impl Swarm {
         self.sfx.push(Sfx::Boom);
     }
 
+    /// An escort is shielded while its commander dives with it: shoot the commander first.
+    fn shielded(&self, j: usize) -> bool {
+        let e = &self.enemies[j];
+        e.st == St::Dive && e.lead.is_some_and(|c| self.enemies[c].alive && self.enemies[c].st == St::Dive)
+    }
+
+    /// A player shot reached enemy j: the shield turns it away, or it hits.
+    fn struck(&mut self, j: usize) {
+        if self.shielded(j) {
+            let (x, y) = (self.enemies[j].x, self.enemies[j].y);
+            self.explode(x, y + 0.5, 4); // a few sparks off the bubble
+            self.sfx.push(Sfx::Hit);
+        } else {
+            self.hit(j);
+        }
+    }
+
     fn kill_ship(&mut self) {
         let (x, y) = (self.px, self.py());
         self.explode(x, y, 60);
@@ -333,7 +350,7 @@ impl Game for Swarm {
                 self.shots[i].1 -= 0.6;
                 let (sx, sy) = self.shots[i];
                 let hit = self.enemies.iter().position(|e| e.alive && !matches!(e.st, St::Wait(_)) && (e.x - sx).abs() < 1.6 && (e.y - sy).abs() < 0.7);
-                if let Some(j) = hit { self.hit(j); gone = true; break; }
+                if let Some(j) = hit { self.struck(j); gone = true; break; }
             }
             if gone || self.shots[i].1 < 0.0 { self.shots.swap_remove(i); } else { i += 1; }
         }
@@ -434,11 +451,27 @@ impl Game for Swarm {
             scr.put(sx(x), sy(y), if v > 0.35 { "|" } else { "." }, col);
         }
 
-        for (j, e) in self.enemies.iter().enumerate() {
-            if !e.alive || matches!(e.st, St::Wait(_)) { continue; }
-            let f = (self.tick as usize / 8 + j) % 2;
-            let col = if e.kind == Kind::Commander && e.hp == 1 { if blink { C_RED } else { C_ORANGE } } else { e.kind.color() };
-            scr.put(sx(e.x) - 1, sy(e.y), e.kind.frames()[f], col);
+        // shield bubbles first, so sprites win where they meet; two bubbles that touch share a '|'
+        let mut bubbles: Vec<(i32, i32, char)> = vec![];
+        for j in (0..self.enemies.len()).filter(|&j| self.enemies[j].alive && self.shielded(j)) {
+            let (x, y) = (sx(self.enemies[j].x), sy(self.enemies[j].y));
+            for (bx, ch) in [(x - 2, '('), (x + 2, ')')] {
+                match bubbles.iter_mut().find(|b| b.0 == bx && b.1 == y) {
+                    Some(b) => b.2 = '|',
+                    None => bubbles.push((bx, y, ch)),
+                }
+            }
+        }
+        let bubble = if blink { C_LIGHT_CYAN } else { C_CYAN };
+        for &(x, y, ch) in &bubbles { scr.put(x, y, &ch.to_string(), bubble); }
+        // the formation first, then everything flying, so a diver is never hidden behind the formation
+        for home in [true, false] {
+            for (j, e) in self.enemies.iter().enumerate() {
+                if !e.alive || matches!(e.st, St::Wait(_)) || (e.st == St::Home) != home { continue; }
+                let f = (self.tick as usize / 8 + j) % 2;
+                let col = if e.kind == Kind::Commander && e.hp == 1 { if blink { C_RED } else { C_ORANGE } } else { e.kind.color() };
+                scr.put(sx(e.x) - 1, sy(e.y), e.kind.frames()[f], col);
+            }
         }
         for &(x, y) in &self.shots { scr.put(sx(x), sy(y), "|", C_YELLOW); }
         for &(x, y, _) in &self.bullets { scr.put(sx(x), sy(y), if blink { "*" } else { "+" }, if blink { C_PINK } else { C_WHITE }); }
@@ -523,6 +556,25 @@ mod tests {
                 assert_eq!(worst_fly_in_overlap(&mut g), 0, "window height {}, stage {}", h, stage);
             }
         }
+    }
+
+    #[test]
+    fn commander_shields_its_escorts() {
+        let mut g = Swarm::new(80, 24, 1);
+        let (c, e) = (0, 4); // a commander and a spinner from the row below
+        assert_eq!((g.enemies[c].kind, g.enemies[e].kind), (Kind::Commander, Kind::Spinner));
+        for j in [c, e] { g.enemies[j].st = St::Home; }
+        g.dive(c, 30.0, 1.0, None);
+        g.dive(e, 30.0, 1.0, Some(c));
+        g.struck(e);
+        assert!(g.enemies[e].alive, "the shield stops the shot");
+        assert_eq!(g.score, 0);
+        g.struck(c);
+        g.struck(c); // commanders take 2 hits
+        assert!(!g.enemies[c].alive);
+        assert!(!g.shielded(e), "the shield goes with the commander");
+        g.struck(e);
+        assert!(!g.enemies[e].alive);
     }
 
     #[test]
