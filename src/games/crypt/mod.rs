@@ -87,8 +87,39 @@ struct Item { x: i32, y: i32, loot: Loot }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Side { Left, Right, Behind }
 const STEP_FRAMES: u32 = 5; // fastest walking pace, so a held key doesn't race
-const PLAYER: [&str; 3] = ["  (@) | ", " /[#]\\+ ", "  / \\   "];
-const PLAYER_SWING: [&str; 3] = ["  (@)/  ", " /[#]/  ", "  / \\   "];
+// You, seen from behind. The last row repeats to make the body as tall as needed.
+const HERO_M: [&str; 8] = [
+    "      ,---.",
+    "     /     \\",
+    "     |     |",
+    "     \\_____/",
+    "   .--'   '--.",
+    "  /  :     :  \\",
+    " /   :     :   \\",
+    "|    :     :    |",
+];
+const HERO_L: [&str; 12] = [
+    "          ,-----.",
+    "        ,'       `.",
+    "       /           \\",
+    "       |           |",
+    "       |           |",
+    "        \\         /",
+    "         `-.___.-'",
+    "    _.--'         `--._",
+    "  ,'   :           :   `.",
+    " /     :           :     \\",
+    "/      :           :      \\",
+    "|      :           :      |",
+];
+
+/// Your figure for a screen h rows high: its rows, and the column and row of the sword hand.
+fn hero_art(h: usize) -> (Vec<&'static str>, i32, i32) {
+    let (mut art, hand) = if h >= 30 { (HERO_L.to_vec(), (25, 8)) } else { (HERO_M.to_vec(), (15, 5)) };
+    let want = ((h - 2) as f32 * 0.4).ceil() as usize; // about 2/5 of the view
+    while art.len() < want { art.push(art[art.len() - 1]); }
+    (art, hand.0, hand.1)
+}
 
 pub struct Crypt {
     map: Map,
@@ -442,14 +473,27 @@ impl Game for Crypt {
             // a slash across the square in front
             for k in -3..=3 { scr.put(w / 2 + 2 * k, h * 2 / 5 + k, "/", C_WHITE); }
         }
-        let me = if swinging { PLAYER_SWING } else { PLAYER };
-        for (i, line) in me.iter().enumerate() { scr.put_center(h - 1 - me.len() as i32 + i as i32, line, C_LIGHT_CYAN); }
+        // you: low and a little left of centre, cut off by the bottom of the view
+        let (art, hx, hy) = hero_art(scr.h);
+        let x0 = w * 2 / 5 - art[art.len() - 1].len() as i32 / 2;
+        let top = h - 1 - art.len() as i32;
+        for (i, line) in art.iter().enumerate() {
+            // solid inside the outline, see-through around it
+            let lead = line.len() - line.trim_start().len();
+            scr.put(x0 + lead as i32, top + i as i32, line.trim(), C_LIGHT_CYAN);
+        }
+        let (sx, sy) = (x0 + hx + 2, top + hy);
+        if swinging {
+            for k in 0..6 { scr.put(sx - k, sy - k, "\\", C_WHITE); }
+        } else {
+            for k in 1..6 { scr.put(sx, sy - k, "|", C_WHITE); }
+            scr.put(sx - 1, sy, "-+-", C_GOLD);
+        }
         let blink = self.tick / 4 % 2 == 0;
         match self.warn {
             Some((Side::Left, _)) => scr.put(1, h / 2, "<<", if blink { C_RED } else { C_ORANGE }),
             Some((Side::Right, _)) => scr.put(w - 3, h / 2, ">>", if blink { C_RED } else { C_ORANGE }),
-            Some((Side::Behind, _)) => scr.put_center(h - 5, "vv BEHIND vv", if blink { C_RED } else { C_ORANGE }),
-            None => {}
+            _ => {}
         }
         scr.invert = self.hurt > 0;
         if self.show_map { self.draw_map(scr); }
@@ -459,6 +503,10 @@ impl Game for Crypt {
         let right = format!("SCORE {:06}  HI {:06}", self.score, hi);
         scr.put(w - right.len() as i32, 0, &right, C_TEXT);
         if self.msg.1 > 0 && !self.show_map { scr.put_center(h - 1, &self.msg.0, C_YELLOW); }
+        if let Some((Side::Behind, _)) = self.warn {
+            let blink = self.tick / 4 % 2 == 0;
+            scr.put_center(h - 1, "  vv BEHIND YOU vv  ", if blink { C_RED } else { C_ORANGE });
+        }
     }
     fn resize(&mut self, _w: usize, _h: usize) {}
     fn score(&self) -> u32 { self.score }
@@ -536,6 +584,12 @@ mod tests {
         for _ in 0..4 { g.update(&mut vec![]); }
         assert_eq!(g.hp, 18);
         assert!(g.missiles.is_empty());
+    }
+
+    #[test]
+    fn hero_is_big() {
+        // about 2/5 of the view's height, at any window size
+        for h in [20, 32, 60] { assert!(hero_art(h).0.len() as f32 >= (h - 2) as f32 * 0.38, "height {}", h); }
     }
 
     #[test]
