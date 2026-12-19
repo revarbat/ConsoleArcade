@@ -24,11 +24,13 @@ pub enum Sfx {
     Dive,   // falling whistle (enemy attacks)
     Start,  // game start jingle
     Hit,    // short low blip (hit but not destroyed)
+    Hum,    // 0.3 s of a warbling hum; play it again every 9 frames for a steady drone
 }
 
-pub const ALL: [Sfx; 18] = [
+pub const ALL: [Sfx; 19] = [
     Sfx::Laser, Sfx::Boom, Sfx::Die, Sfx::Bomb, Sfx::Rescue, Sfx::Splat, Sfx::Grab, Sfx::Step1, Sfx::Step2,
     Sfx::Step3, Sfx::Step4, Sfx::Thrust, Sfx::Pump, Sfx::Pop, Sfx::Warp, Sfx::Dive, Sfx::Start, Sfx::Hit,
+    Sfx::Hum,
 ];
 
 impl Sfx {
@@ -88,6 +90,17 @@ pub fn synth(s: Sfx, rate: f32) -> Vec<f32> {
         Sfx::Dive => (tone(1500.0, 400.0, 0.6, false), 0.3),
         Sfx::Start => (notes(&[784.0, 1047.0, 1319.0, 1568.0], 0.06), 0.15),
         Sfx::Hit => (tone(400.0, 200.0, 0.05, true), 0.15),
+        Sfx::Hum => {
+            // pitch wobbles 6 times a second; short fades at both ends so back-to-back copies don't click
+            let n = (0.3 * rate) as usize;
+            let mut ph = 0.0f32;
+            ((0..n).map(|i| {
+                let t = i as f32 / rate;
+                ph += (520.0 + 120.0 * (TAU * 6.0 * t).sin()) / rate;
+                let edge = (i.min(n - i) as f32 / (0.01 * rate)).min(1.0);
+                (ph * TAU).sin().signum() * 0.5 * edge + (ph * TAU).sin() * 0.5 * edge
+            }).collect(), 0.1)
+        }
     };
     let peak = v.iter().fold(0.0f32, |m, x| m.max(x.abs())).max(1e-6);
     v.into_iter().map(|x| x / peak * vol).collect()

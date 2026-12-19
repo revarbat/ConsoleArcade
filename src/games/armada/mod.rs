@@ -245,6 +245,7 @@ impl Armada {
             Some((x, dx)) => {
                 let x = x + dx;
                 self.saucer = (x > -6.0 && x < PW as f32 + 1.0).then_some((x, dx));
+                if self.saucer.is_some() && self.tick % 9 == 0 { self.sfx.push(Sfx::Hum); } // 9 frames = one 0.3 s hum
             }
         }
     }

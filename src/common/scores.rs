@@ -19,13 +19,7 @@ pub fn parse(s: &str) -> Table {
 }
 
 pub fn load(id: &str) -> Table {
-    let read = |p: Option<PathBuf>| p.and_then(|p| std::fs::read_to_string(p).ok());
-    let mut text = read(path(id));
-    if text.is_none() && id == "sentinel" {
-        // scores from before the arcade, when this was just the Defender-style game
-        text = read(std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".defender_scores")));
-    }
-    text.map(|s| parse(&s)).unwrap_or_default()
+    path(id).and_then(|p| std::fs::read_to_string(p).ok()).map(|s| parse(&s)).unwrap_or_default()
 }
 
 pub fn save(id: &str, t: &Table) {

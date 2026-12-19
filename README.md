@@ -1,14 +1,12 @@
-# Defender (ASCII)
+# Console Arcade
 
-A Defender-style arcade shooter drawn in text in your terminal. Written in Rust.
+Six arcade-style games drawn in text in your terminal, in color, with sound. Written in Rust.
 
 ```
-SCORE 001350  HI 009999  SHIPS 3  BOMBS 2  HUMANS 9  WAVE 2
-================================================================
-        -==>  -----=          <o>
-                                         }X{
-                     Y
-      ________________/     \___   Y    _______
+             ___    ___    _  _   ___    ___    _      ___
+            / __|  / _ \  | \| | / __|  / _ \  | |    | __|
+           | (__  | (_) | | .` | \__ \ | (_) | | |__  | _|
+            \___|  \___/  |_|\_| |___/  \___/  |____| |___|
 ```
 
 ## Build
@@ -24,52 +22,66 @@ On Linux, real sound needs the ALSA dev files to build:
 - Debian/Ubuntu: `sudo apt install libasound2-dev pkg-config`
 - Fedora: `sudo dnf install alsa-lib-devel pkgconf`
 
-If you can't install them, build without sound. The game then uses the terminal bell:
+If you can't install them, build without sound. The games then use the terminal bell:
 
 ```sh
 cargo run --release --no-default-features
 ```
 
-The game runs on macOS and Linux. It does not run on Windows, because it uses `stty`.
+The games run on macOS and Linux. They do not run on Windows, because they use `stty`.
 
 ## Play
 
+Choose a game with ↑ ↓ and press Space or Enter. Each game has its own title screen and its own high score table.
+
+These keys work in every game:
+
 | Key | Action |
 |-----|--------|
-| ← → | Fly left / right (tap or hold to speed up) |
-| ↑ ↓ | Move up / down |
-| Space | Fire |
-| `b` or Enter | Smart bomb: destroys every enemy on screen |
+| Space | Start (on a title screen) |
 | `p` | Pause / resume |
-| `q` or Ctrl-C | Quit |
+| `q` | Back: game → title screen → menu → quit |
+| Ctrl-C | Quit at once |
 
-- **Landers** `<o>` try to take the **humanoids** `Y` away. A humanoid blinks red when a lander holds it.
-- If a lander carries a humanoid to the top, the humanoid dies. The lander becomes a **mutant** `}X{`, which chases you.
-- Shoot the lander, and the humanoid falls. Catch it with your ship, then fly to the lowest row to put it down.
-- The row under the score is the **scanner**. It shows the whole world: `x` enemy, `.` humanoid, `@` you, and `[ ]` your view.
-- You start with 3 ships and 3 smart bombs. Every 10,000 points gives you 1 more of each. You get 10 new humanoids every 5 waves.
+### The games
 
-### Scoring
+| Game | Style | Keys |
+|------|-------|------|
+| **Sentinel** | Side-scrolling shooter. Save the humanoids `Y` from the landers `<o>`. | arrows fly, Space fire, `b` smart bomb |
+| **Meteors** | Turn and thrust in open space. Shoot the rocks; big rocks split. | ← → turn, ↑ thrust, Space fire, ↓ hyperspace |
+| **Burrow** | Dig tunnels. Harpoon the critters and pump them until they pop, or drop rocks on them. | arrows dig, Space harpoon (again to pump) |
+| **Vortex** | Ride the rim of a tube and shoot what climbs up out of it. | ← → move, Space fire, `b` zapper (once a level) |
+| **Armada** | A fleet marches across and down. Hide behind the bunkers and shoot back. | ← → move, Space fire |
+| **Swarm** | A swarm flies into formation, then dives at you. | ← → move, Space fire |
 
-| Event | Points |
-|-------|--------|
-| Enemy destroyed | 150 |
-| Falling humanoid caught | 500 |
-| Humanoid set down safely | 500 |
-| Humanoid lands safely after a short fall | 250 |
-| End of wave, for each humanoid alive | 100 × wave |
+Terminals do not send a key-release signal. So a held key repeats after a short delay, and in some games (Sentinel, Meteors) your ship slides to a stop when you let go.
 
 ### High scores
 
-The top 10 scores are saved in `~/.defender_scores`. When you get a high score, type your 3 initials and press Enter. To reset the table, delete the file.
+Each game keeps its top 10 scores in `~/.console_arcade/<game>.scores`. When you get a high score, type your 3 initials and press Enter. To reset a table, delete its file.
 
 ## Notes
 
-- At start, the game checks your terminal (using `tput`). It uses 256 colors if the terminal supports them, 16 colors if not, and no color on very old terminals. To turn off color, set `NO_COLOR=1`.
-- If the terminal cannot move the cursor (for example `TERM=dumb`), or if you run the game through a pipe, the game tells you why and stops.
-- Your terminal must be at least 60×16. If you make the window smaller while you play, the game pauses.
-- Most terminals do not send a key-release signal. So the ship slides to a stop slowly when you let go.
+- Your terminal must be at least 60×20. If you make the window smaller while you play, the game pauses.
+- At start, the arcade checks your terminal (using `tput`). It uses 256 colors if the terminal supports them, 16 colors if not, and no color on very old terminals. To turn off color, set `NO_COLOR=1`.
+- If the terminal cannot move the cursor (for example `TERM=dumb`), or if you run the arcade through a pipe, it tells you why and stops.
+- Burrow and Armada use a few block and symbol characters (█ ▓ ░ Θ). Use a UTF-8 terminal (all modern ones are).
 - If there is no sound and no bell, turn on the audible bell in your terminal settings.
+
+## Code layout
+
+```
+src/main.rs            the menu
+src/common/            shared code
+  term.rs              terminal checks, raw mode, keyboard
+  screen.rs            the text screen, colors, big title letters
+  audio.rs             sound effects (made in code) and the bell fallback
+  scores.rs            high score files
+  shell.rs             title screen, pause, game over, initials; the Game trait
+src/games/<game>/      one folder per game
+```
+
+To add a game: make `src/games/<id>/mod.rs` with a `pub const INFO: Info` and a type that implements `Game` (see `src/common/shell.rs`), then add it to `src/games/mod.rs`.
 
 ## Tests
 
