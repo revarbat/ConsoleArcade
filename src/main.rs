@@ -30,6 +30,21 @@ const C_BULLET: u8 = 213; // pink
 const C_HUMAN: u8 = 87; // light cyan
 const C_HILLS: [u8; 5] = [94, 130, 166, 172, 214]; // brown valleys to orange peaks
 const C_RAINBOW: [u8; 6] = [196, 208, 226, 46, 51, 201];
+
+/// Big title letters, built from glyphs so every row lines up.
+fn logo() -> Vec<String> {
+    let glyph = |c: char| -> [&str; 4] {
+        match c {
+            'S' => [" ___ ", "/ __|", "\\__ \\", "|___/"],
+            'E' => [" ___ ", "| __|", "| _| ", "|___|"],
+            'N' => [" _  _ ", "| \\| |", "| .` |", "|_|\\_|"],
+            'T' => [" _____ ", "|_   _|", "  | |  ", "  |_|  "],
+            'I' => [" ___ ", "|_ _|", " | | ", "|___|"],
+            _ => [" _    ", "| |   ", "| |__ ", "|____|"], // L
+        }
+    };
+    (0..4).map(|row| "SENTINEL".chars().map(|c| glyph(c)[row]).collect::<Vec<_>>().join(" ")).collect()
+}
 const WORLD: usize = 480; // columns before the world wraps around; fixed so a window resize keeps the game going
 const MIN_W: usize = 60;
 const MIN_H: usize = 16;
@@ -228,6 +243,7 @@ struct Game {
     dead: i32, flash: i32, sfx: Vec<Sfx>, over: bool,
     table: Vec<(u32, String)>, name: Option<String>, // high scores; name = initials being typed after game over
     paused: bool,
+    title: bool, // title screen before the first game
     colors: u16, // 256, 16 or 0: what the terminal can show (see check_tty)
     tick: u64, rng: Rng,
 }
@@ -246,7 +262,7 @@ impl Game {
             lasers: vec![], enemies: vec![], bullets: vec![], sparks: vec![], humans: vec![],
             score: 0, next_bonus: BONUS_EVERY, lives: 3, bombs: 3, wave: 0,
             dead: 0, flash: 0, sfx: vec![], over: false, table: vec![], name: None,
-            paused: false, colors: 256, tick: 0, rng: Rng(seed | 1),
+            paused: false, title: false, colors: 256, tick: 0, rng: Rng(seed | 1),
         };
         g.spawn_wave();
         g
@@ -261,7 +277,7 @@ impl Game {
         for e in &mut self.enemies { if e.prey.is_none() { e.o.y = e.o.y.min(self.bot); } }
     }
 
-    fn alive(&self) -> bool { self.dead == 0 && !self.over }
+    fn alive(&self) -> bool { self.dead == 0 && !self.over && !self.title }
 
     fn spawn_wave(&mut self) {
         // bonus for every humanoid that lived through the wave; fresh humanoids every 5 waves
@@ -544,32 +560,34 @@ impl Game {
             put(c as i32, row, ch, C_HILLS[h.max(hn) as usize]); // darker low, brighter on peaks
         }
 
-        for h in &humans {
-            let col = if h.state == H::Grabbed && blink { C_RED } else { C_HUMAN };
-            put(scr(h.x), h.y.round() as i32, "Y", col);
-        }
-        for e in &self.enemies {
-            let (x, y) = (scr(e.o.x), e.o.y.round() as i32);
-            if e.mutant {
-                put(x, y, if blink { "}X{" } else { "]X[" }, if blink { C_MUTANT } else { C_MUTANT2 });
-            } else {
-                put(x, y, "< >", C_LANDER);
-                put(x + 1, y, if blink { "o" } else { "O" }, C_YELLOW); // yellow eye
+        if !self.title { // title screen: only hills scroll by
+            for h in &humans {
+                let col = if h.state == H::Grabbed && blink { C_RED } else { C_HUMAN };
+                put(scr(h.x), h.y.round() as i32, "Y", col);
             }
-        }
-        for b in &self.bullets { put(scr(b.x), b.y.round() as i32, if blink { "*" } else { "+" }, if blink { C_BULLET } else { C_WHITE }); }
-        for l in &self.lasers {
-            // rainbow beam that ripples, like the arcade original
-            let back = -l.vx.signum();
-            for k in (0..5).rev() {
-                let col = if k == 0 { C_WHITE } else { C_RAINBOW[(k + self.tick as usize) % C_RAINBOW.len()] };
-                put(scr(l.x + back * k as f32), l.y as i32, if k == 0 { "=" } else { "-" }, col);
+            for e in &self.enemies {
+                let (x, y) = (scr(e.o.x), e.o.y.round() as i32);
+                if e.mutant {
+                    put(x, y, if blink { "}X{" } else { "]X[" }, if blink { C_MUTANT } else { C_MUTANT2 });
+                } else {
+                    put(x, y, "< >", C_LANDER);
+                    put(x + 1, y, if blink { "o" } else { "O" }, C_YELLOW); // yellow eye
+                }
             }
-        }
-        for s in &self.sparks {
-            // white hot, then yellow, orange, red as it cools
-            let col = match s.life { 19.. => C_WHITE, 13..=18 => C_YELLOW, 7..=12 => C_ORANGE, _ => C_RED };
-            put(scr(s.x), s.y.round() as i32, if s.life > 10 { "*" } else { "." }, col);
+            for b in &self.bullets { put(scr(b.x), b.y.round() as i32, if blink { "*" } else { "+" }, if blink { C_BULLET } else { C_WHITE }); }
+            for l in &self.lasers {
+                // rainbow beam that ripples, like the arcade original
+                let back = -l.vx.signum();
+                for k in (0..5).rev() {
+                    let col = if k == 0 { C_WHITE } else { C_RAINBOW[(k + self.tick as usize) % C_RAINBOW.len()] };
+                    put(scr(l.x + back * k as f32), l.y as i32, if k == 0 { "=" } else { "-" }, col);
+                }
+            }
+            for s in &self.sparks {
+                // white hot, then yellow, orange, red as it cools
+                let col = match s.life { 19.. => C_WHITE, 13..=18 => C_YELLOW, 7..=12 => C_ORANGE, _ => C_RED };
+                put(scr(s.x), s.y.round() as i32, if s.life > 10 { "*" } else { "." }, col);
+            }
         }
 
         if self.alive() {
@@ -582,7 +600,23 @@ impl Game {
             if self.ship.vx.abs() > 0.5 { put(if self.dir > 0.0 { x - 1 } else { x + 4 }, y, "~", if blink { C_ORANGE } else { C_YELLOW }); }
         }
         let center = |s: &str| (sw as i32 - s.chars().count() as i32) / 2;
-        if self.over {
+        if self.title {
+            for (i, line) in logo().iter().enumerate() {
+                put(center(line), 4 + i as i32, line, C_RAINBOW[(i + self.tick as usize / 4) % C_RAINBOW.len()]);
+            }
+            let sub = "save the humanoids Y from the landers <o>";
+            put(center(sub), 9, sub, C_HUMAN);
+            put(center("HIGH SCORES"), 11, "HIGH SCORES", C_HUD);
+            if self.table.is_empty() { put(center("none yet"), 12, "none yet", C_DIM); }
+            // as many rows as fit above the help lines
+            for (i, (score, name)) in self.table.iter().take(sh.saturating_sub(17)).enumerate() {
+                let line = format!("{:>2}. {:<3} {:>7}", i + 1, name, score);
+                put(center(&line), 12 + i as i32, &line, if i == 0 { C_GOLD } else { C_TEXT });
+            }
+            let (a, b) = ("arrows move   space fire   b smart bomb   p pause   q quit", "press SPACE to start");
+            put(center(a), sh as i32 - 4, a, C_TEXT);
+            put(center(b), sh as i32 - 3, b, if blink { C_YELLOW } else { C_ORANGE });
+        } else if self.over {
             let a = "G A M E   O V E R";
             put(center(a), 4, a, C_RED);
             let (b, col) = match &self.name {
@@ -704,6 +738,7 @@ fn main() {
     let mut g = Game::new(sw.max(MIN_W), sh.max(MIN_H), seed());
     g.table = load_scores();
     g.colors = colors;
+    g.title = true;
     let frame = Duration::from_millis(33);
     let mut stdout = std::io::stdout();
     loop {
@@ -729,6 +764,9 @@ fn main() {
         while let Ok(k) = rx.try_recv() {
             let k = match k {
                 Key::Char(3) => return, // Ctrl-C (raw mode eats SIGINT)
+                Key::Char(b' ') if g.title => { g.title = false; g.tick = 0; continue; } // tick 0 shows the help once more
+                Key::Char(b'q' | b'Q') if g.title => return,
+                Key::Char(_) if g.title => continue,
                 Key::Char(c) if g.name.is_some() => {
                     if g.type_name(c) { save_scores(&g.table); }
                     continue;
@@ -753,7 +791,8 @@ fn main() {
                 k => g.key(k),
             }
         }
-        if g.paused { g.tick += 1; } else { g.update(); } // tick keeps the resize check and blinking going
+        // tick keeps the resize check and blinking going
+        if g.title { g.tick += 1; g.cam = wrap(g.cam + 0.5, g.w); } else if g.paused { g.tick += 1; } else { g.update(); }
         let mut frame_out = g.draw();
         let mut bell = false;
         for (i, &s) in g.sfx.iter().enumerate() {
@@ -817,6 +856,18 @@ mod tests {
     fn every_palette_colour_has_a_basic_fallback() {
         let all = [C_DIM, C_WHITE, C_HUD, C_FRAME, C_RED, C_ORANGE, C_YELLOW, C_GOLD, C_LANDER, C_MUTANT, C_MUTANT2, C_BULLET, C_HUMAN];
         for c in all.iter().chain(&C_HILLS).chain(&C_RAINBOW) { assert_ne!(basic_color(*c), 37, "colour {} falls back to plain white", c); }
+    }
+
+    #[test]
+    fn title_screen_shows_logo_and_scores() {
+        let rows = logo();
+        assert!(rows.iter().all(|r| r.len() == rows[0].len()), "logo rows differ in width");
+        assert!(rows[0].len() <= MIN_W);
+        let mut g = Game::new(80, 30, 42);
+        g.title = true;
+        g.table = vec![(9999, "ACE".into())];
+        let screen = g.draw();
+        assert!(screen.contains(&rows[3]) && screen.contains(" 1. ACE    9999") && !screen.contains("<\x1b[38;5;226m")); // no lander (green < then yellow eye)
     }
 
     #[test]
