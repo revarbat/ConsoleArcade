@@ -1,0 +1,13 @@
+[package]
+name = "defender"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rodio = { version = "0.23.0", default-features = false, features = ["playback"], optional = true }
+
+[features]
+# Real sound. Linux needs ALSA dev files to build it (libasound2-dev / alsa-lib-devel).
+# Without them: cargo run --release --no-default-features   (terminal bell instead)
+default = ["sound"]
+sound = ["dep:rodio"]
