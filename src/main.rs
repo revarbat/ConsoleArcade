@@ -227,6 +227,7 @@ struct Game {
     score: u32, next_bonus: u32, lives: u32, bombs: u32, wave: u32,
     dead: i32, flash: i32, sfx: Vec<Sfx>, over: bool,
     table: Vec<(u32, String)>, name: Option<String>, // high scores; name = initials being typed after game over
+    paused: bool,
     colors: u16, // 256, 16 or 0: what the terminal can show (see check_tty)
     tick: u64, rng: Rng,
 }
@@ -245,7 +246,7 @@ impl Game {
             lasers: vec![], enemies: vec![], bullets: vec![], sparks: vec![], humans: vec![],
             score: 0, next_bonus: BONUS_EVERY, lives: 3, bombs: 3, wave: 0,
             dead: 0, flash: 0, sfx: vec![], over: false, table: vec![], name: None,
-            colors: 256, tick: 0, rng: Rng(seed | 1),
+            paused: false, colors: 256, tick: 0, rng: Rng(seed | 1),
         };
         g.spawn_wave();
         g
@@ -324,7 +325,7 @@ impl Game {
     }
 
     fn key(&mut self, k: Key) {
-        if !self.alive() { return; }
+        if !self.alive() || self.paused { return; }
         let s = &mut self.ship;
         match k {
             Key::Up => s.y = (s.y - 1.0).max(self.top),
@@ -595,8 +596,12 @@ impl Game {
                 let line = format!("{:>2}. {:<3} {:>7}", i + 1, name, score);
                 put(center(&line), 9 + i as i32, &line, if i == 0 { C_GOLD } else { C_TEXT });
             }
+        } else if self.paused {
+            let (a, b) = ("P A U S E D", "p = resume    q = quit");
+            put(center(a), sh as i32 / 2 - 1, a, if blink { C_YELLOW } else { C_ORANGE });
+            put(center(b), sh as i32 / 2 + 1, b, C_TEXT);
         } else if self.tick < 150 {
-            let (a, b) = ("arrows move   space fire   b smart bomb   q quit", "save the humanoids Y from the landers <o>");
+            let (a, b) = ("arrows move   space fire   b smart bomb   p pause   q quit", "save the humanoids Y from the landers <o>");
             put(center(a), sh as i32 / 2 - 1, a, C_TEXT);
             put(center(b), sh as i32 / 2 + 1, b, C_HUMAN);
         }
@@ -731,6 +736,10 @@ fn main() {
                 Key::Char(b' ') => Key::Fire,
                 Key::Char(b'b' | b'B' | b'\r') => Key::Bomb,
                 Key::Char(b'q' | b'Q') => Key::Quit,
+                Key::Char(b'p' | b'P') => {
+                    if !g.over { g.paused = !g.paused; }
+                    continue;
+                }
                 k => k,
             };
             match k {
@@ -744,7 +753,7 @@ fn main() {
                 k => g.key(k),
             }
         }
-        g.update();
+        if g.paused { g.tick += 1; } else { g.update(); } // tick keeps the resize check and blinking going
         let mut frame_out = g.draw();
         let mut bell = false;
         for (i, &s) in g.sfx.iter().enumerate() {

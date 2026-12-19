@@ -40,6 +40,7 @@ The game runs on macOS and Linux. It does not run on Windows, because it uses `s
 | ↑ ↓ | Move up / down |
 | Space | Fire |
 | `b` or Enter | Smart bomb: destroys every enemy on screen |
+| `p` | Pause / resume |
 | `q` or Ctrl-C | Quit |
 
 - **Landers** `<o>` try to take the **humanoids** `Y` away. A humanoid blinks red when a lander holds it.
