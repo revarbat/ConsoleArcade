@@ -25,9 +25,19 @@ const MAX_SHOTS: usize = 5;
 const BONUS_EVERY: u32 = 10_000;
 const SAFE: i32 = 90; // frames of blinking safety after a respawn
 
-/// Arrows for the 8 headings, clockwise from up, and where the nose sits.
-const GLYPH: [&str; 8] = ["^", "/", ">", "\\", "v", "/", "<", "\\"];
-const NOSE: [(i32, i32); 8] = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)];
+/// 16 headings, clockwise from up. Each ship is 5x3, centred on the '#';
+/// spaces are see-through. NOSE is where the tip sits (and shots start).
+const TURNS: usize = 16;
+const SHIP: [[&str; 3]; TURNS] = [
+    ["  ^  ", " /#\\ ", "     "], ["   ^ ", " /#| ", "     "], ["  __/", " /#/ ", "     "], ["     ", " -#> ", " /   "],
+    [" \\   ", "  #> ", " /   "], [" \\   ", " -#> ", "     "], ["     ", " \\#\\ ", "  --\\"], ["     ", " \\#| ", "   v "],
+    ["     ", " \\#/ ", "  v  "], ["     ", " |#/ ", " v   "], ["     ", " /#/ ", "/--  "], ["   / ", " <#- ", "     "],
+    ["   / ", " <#  ", "   \\ "], ["     ", " <#- ", "   \\ "], ["\\__  ", " \\#\\ ", "     "], [" ^   ", " |#\\ ", "     "],
+];
+const NOSE: [(i32, i32); TURNS] = [
+    (0, -1), (1, -1), (2, -1), (1, 0), (1, 0), (1, 0), (2, 1), (1, 1),
+    (0, 1), (-1, 1), (-2, 1), (-1, 0), (-1, 0), (-1, 0), (-2, -1), (-1, -1),
+];
 
 // rock art by size (index 1 small, 2 medium, 3 large); spaces are see-through
 const SMALL: [&[&str]; 3] = [&["@"], &["*"], &["o"]];
@@ -60,8 +70,14 @@ pub struct Meteors {
 
 /// Velocity for heading `h` at `speed`, vertical halved for tall cells.
 fn dir(h: usize, speed: f32) -> (f32, f32) {
-    let a = h as f32 * TAU / 8.0;
+    let a = h as f32 * TAU / TURNS as f32;
     (a.sin() * speed, -a.cos() * speed * 0.5)
+}
+
+/// Where the thrust flame goes for heading `h`: just behind the ship.
+fn tail(h: usize) -> (i32, i32) {
+    let a = h as f32 * TAU / TURNS as f32;
+    (-(a.sin() * 2.5).round() as i32, (a.cos() * 1.25).round() as i32)
 }
 
 impl Meteors {
@@ -159,8 +175,8 @@ impl Game for Meteors {
     fn key(&mut self, k: Key) {
         if !self.alive() { return; }
         match k {
-            Key::Left => self.heading = (self.heading + 7) % 8,
-            Key::Right => self.heading = (self.heading + 1) % 8,
+            Key::Left => self.heading = (self.heading + TURNS - 1) % TURNS,
+            Key::Right => self.heading = (self.heading + 1) % TURNS,
             Key::Up => {
                 let (dx, dy) = dir(self.heading, THRUST);
                 let s = &mut self.ship;
@@ -355,10 +371,13 @@ impl Game for Meteors {
 
         if self.alive() && (self.safe == 0 || blink) {
             let (x, y) = at(self.ship.x, self.ship.y);
-            let (nx, ny) = NOSE[self.heading];
-            if self.thrust > 0 { scr.put(x - nx, y - ny, if blink { "*" } else { "~" }, if blink { C_ORANGE } else { C_YELLOW }); }
-            scr.put(x, y, "#", C_WHITE);
-            scr.put(x + nx, y + ny, GLYPH[self.heading], C_CYAN);
+            let (tx, ty) = tail(self.heading);
+            if self.thrust > 0 { scr.put(x + tx, y + ty, if blink { "*" } else { "~" }, if blink { C_ORANGE } else { C_YELLOW }); }
+            for (k, line) in SHIP[self.heading].iter().enumerate() {
+                for (c, ch) in line.chars().enumerate() {
+                    if ch != ' ' { scr.put(x + c as i32 - 2, y + k as i32 - 1, &ch.to_string(), if ch == '#' { C_WHITE } else { C_CYAN }); }
+                }
+            }
         }
 
         if self.banner > 0 && !self.over {
@@ -394,7 +413,7 @@ mod tests {
         let mut g = quiet(80, 24);
         let (sx, sy) = (g.ship.x, g.ship.y);
         g.rocks = vec![rock(sx + 10.0, sy, 3), rock(1.0, 1.0, 1)]; // second rock keeps the wave going
-        g.heading = 2; // facing right
+        g.heading = 4; // facing right
         g.key(Key::Char(b' '));
         for _ in 0..8 { g.update(&mut vec![]); }
         assert_eq!(g.score, 20);
@@ -449,6 +468,16 @@ mod tests {
         let mut scr = Screen::new(60, 20);
         g.draw(&mut scr, 0);
         assert!(scr.text().starts_with("SCORE"));
+    }
+
+    #[test]
+    fn every_heading_has_a_nose_and_a_clear_tail() {
+        for h in 0..TURNS {
+            let cell = |(x, y): (i32, i32)| SHIP[h].get((y + 1) as usize).and_then(|r| r.chars().nth((x + 2) as usize)).unwrap_or(' ');
+            assert!(SHIP[h].iter().all(|r| r.len() == 5) && cell((0, 0)) == '#', "heading {h}");
+            assert_ne!(cell(NOSE[h]), ' ', "heading {h} nose");
+            assert_eq!(cell(tail(h)), ' ', "heading {h} tail");
+        }
     }
 
     #[test]
