@@ -22,6 +22,7 @@ const MAX_V: f32 = 1.3; // in "visual" units: vertical speed counts double
 const DRAG: f32 = 0.985;
 const SHOT_V: f32 = 1.6;
 const MAX_SHOTS: usize = 5;
+const SHOT_RANGE: f32 = 0.9; // part of a full wrap a shot flies
 const BONUS_EVERY: u32 = 10_000;
 const SAFE: i32 = 90; // frames of blinking safety after a respawn
 
@@ -192,7 +193,10 @@ impl Game for Meteors {
                 let (dx, dy) = dir(self.heading, SHOT_V);
                 let (nx, ny) = NOSE[self.heading];
                 let s = self.ship;
-                self.shots.push(Obj { x: wrap(s.x + nx as f32, self.w), y: wrap(s.y + ny as f32, self.fh), vx: dx + s.vx, vy: dy + s.vy, life: 28 });
+                let (vx, vy) = (dx + s.vx, dy + s.vy);
+                // range: 90% of the way round the field, so a shot never wraps back to where it started
+                let life = (SHOT_RANGE * (self.w / vx.abs()).min(self.fh / vy.abs())) as i32;
+                self.shots.push(Obj { x: wrap(s.x + nx as f32, self.w), y: wrap(s.y + ny as f32, self.fh), vx, vy, life });
                 self.sfx.push(Sfx::Laser);
             },
             Key::Char(_) => {}
@@ -419,6 +423,19 @@ mod tests {
         assert_eq!(g.score, 20);
         assert_eq!(g.rocks.iter().filter(|r| r.size == 2).count(), 2);
         assert!(g.shots.is_empty());
+    }
+
+    #[test]
+    fn shots_fly_most_of_the_way_round_but_not_all() {
+        for (w, h, heading) in [(80, 24, 4), (200, 50, 4), (200, 50, 0), (80, 24, 2)] {
+            let mut g = quiet(w, h);
+            g.rocks = vec![];
+            g.heading = heading;
+            g.key(Key::Char(b' '));
+            let o = g.shots[0];
+            let (fx, fy) = (o.vx.abs() * o.life as f32 / g.w, o.vy.abs() * o.life as f32 / g.fh);
+            assert!(fx.max(fy) > 0.85 && fx.max(fy) < 1.0, "{w}x{h} heading {heading}: {fx} {fy}");
+        }
     }
 
     #[test]
