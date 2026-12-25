@@ -90,3 +90,7 @@ To add a game: make `src/games/<id>/mod.rs` with a `pub const INFO: Info` and a 
 ```sh
 cargo test
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
