@@ -26,6 +26,12 @@ const BALLOON: [&[&str]; 4] = [
     &["  .----.  ", " /      \\ ", "(  °  °  )", " \\      / ", "  '----'  "],
 ];
 
+/// The same balloons one size up, for the 2x view.
+const BALLOON2: [&[&str]; 4] = [
+    BALLOON[1], BALLOON[2], BALLOON[3],
+    &["    .------.    ", "  /          \\  ", " /            \\ ", "(   °      °   )", " \\            / ", "  \\          /  ", "    '------'    "],
+];
+
 fn logo() -> Vec<String> {
     let b = [" ___ ", "| _ )", "| _ \\", "|___/"];
     let u = [" _   _ ", "| | | |", "| |_| |", " \\___/ "];
@@ -377,26 +383,30 @@ impl Game for Burrow {
     }
 
     fn draw(&self, scr: &mut Screen, hi: u32) {
-        let ox = (scr.w as i32 - GW * 2) / 2;
-        let oy = 1 + (scr.h as i32 - 1 - GH) / 2;
-        let at = |x: i32, y: i32| (ox + 2 * x, oy + y);
+        // 2x (each cell 4 columns by 2 rows) when the window has room, else 1x (2 by 1)
+        let big = scr.w as i32 >= GW * 4 + 2 && scr.h as i32 > GH * 2;
+        let (cw, ch) = if big { (4, 2) } else { (2, 1) };
+        let ox = (scr.w as i32 - GW * cw) / 2;
+        let oy = 1 + (scr.h as i32 - 1 - GH * ch) / 2;
+        let at = |x: i32, y: i32| (ox + cw * x, oy + ch * y);
         let blink = self.tick / 4 % 2 == 0;
-
-        scr.put(ox, 0, &format!("SCORE {:06}", self.score), C_YELLOW);
-        scr.put(ox + 15, 0, &format!("HI {:06}", hi), C_GOLD);
-        scr.put(ox + 28, 0, &format!("LEVEL {}", self.level), C_LIGHT_CYAN);
-        for i in 0..self.lives.min(5) as i32 { scr.put(ox + GW * 2 - 2 - 3 * i, 0, "Θ>", C_LIGHT_CYAN); }
+        // a cell's sprite: `small` at 1x, the two rows of `large` at 2x
+        let sprite = |scr: &mut Screen, x: i32, y: i32, small: &str, large: [&str; 2], col: u8| {
+            if big { scr.put(x, y, large[0], col); scr.put(x, y + 1, large[1], col); } else { scr.put(x, y, small, col); }
+        };
 
         for y in 0..GH {
-            scr.put(ox - 1, oy + y, "│", C_DIM);
-            scr.put(ox + GW * 2, oy + y, "│", C_DIM);
             for x in 0..GW {
                 let (sx, sy) = at(x, y);
                 if y == 0 {
-                    if !self.is_dug(x, 1) { scr.put(sx, sy, if x % 3 == 0 { ",'" } else { ".," }, C_DARK_GREEN); }
+                    if !self.is_dug(x, 1) {
+                        let (a, b) = if x % 3 == 0 { (",'", ".,',") } else { (".,", ",.,.") };
+                        sprite(scr, sx, sy, a, ["    ", b], C_DARK_GREEN);
+                    }
                 } else if !self.is_dug(x, y) {
-                    let l = layer(y);
-                    scr.put(sx, sy, LAYER_PAT[l], LAYER_COL[l]);
+                    let (l, p) = (layer(y), LAYER_PAT[layer(y)]);
+                    let pp = format!("{p}{p}");
+                    sprite(scr, sx, sy, p, [&pp, &pp], LAYER_COL[l]);
                 }
             }
         }
@@ -404,9 +414,9 @@ impl Game for Burrow {
         for r in &self.rocks {
             let (sx, sy) = at(r.x, r.y);
             match r.state {
-                Rk::Crumble(_) => scr.put(sx, sy, ".:", C_DIM),
-                Rk::Wobble(_) => scr.put(sx + blink as i32, sy, "▟▙", C_WHITE),
-                _ => scr.put(sx, sy, "▟▙", C_TEXT),
+                Rk::Crumble(_) => sprite(scr, sx, sy, ".:", [". :.", ":.:."], C_DIM),
+                Rk::Wobble(_) => sprite(scr, sx + blink as i32, sy, "▟▙", ["▗▟▙▖", "▟██▙"], C_WHITE),
+                _ => sprite(scr, sx, sy, "▟▙", ["▗▟▙▖", "▟██▙"], C_TEXT),
             }
         }
 
@@ -417,17 +427,22 @@ impl Game for Burrow {
         };
         for k in 1..=line {
             let (sx, sy) = at(self.px + self.face.0 * k, self.py + self.face.1 * k);
-            let s = match self.face { (0, _) => "│", (1, _) if k == line && self.hook.is_none() => "─>", (-1, _) if k == line && self.hook.is_none() => "<─", _ => "──" };
-            scr.put(sx, sy, s, C_WHITE);
+            let tip = k == line && self.hook.is_none();
+            match self.face {
+                (0, _) => sprite(scr, sx, sy, "│", [" │", " │"], C_WHITE),
+                (1, _) if tip => sprite(scr, sx, sy, "─>", ["───>", ""], C_WHITE),
+                (-1, _) if tip => sprite(scr, sx, sy, "<─", ["<───", ""], C_WHITE),
+                _ => sprite(scr, sx, sy, "──", ["────", ""], C_WHITE),
+            }
         }
 
         for c in &self.critters {
             let (sx, sy) = at(c.x, c.y);
             let col = match c.kind { Kind::Grub => if c.escaping && blink { C_MAGENTA } else { C_PINK }, Kind::Ember => C_ORANGE };
             if c.inflate > 0 {
-                let rows = BALLOON[(c.inflate as usize).min(4) - 1];
+                let rows = (if big { BALLOON2 } else { BALLOON })[(c.inflate as usize).min(4) - 1];
                 let col = if c.inflate >= 4 && blink { C_RED } else if c.inflate >= 3 { C_WHITE } else { col };
-                let (x0, y0) = (sx + 1 - rows[0].chars().count() as i32 / 2, sy - rows.len() as i32 / 2);
+                let (x0, y0) = (sx + cw / 2 - rows[0].chars().count() as i32 / 2, sy + ch / 2 - rows.len() as i32 / 2);
                 for (j, row) in rows.iter().enumerate() {
                     let y = y0 + j as i32;
                     if y < oy { continue; }
@@ -436,27 +451,49 @@ impl Game for Burrow {
                     }
                 }
             } else if c.ghost {
-                scr.put(sx, sy, "°°", if blink { C_WHITE } else { C_DIM });
+                sprite(scr, sx, sy, "°°", [" °° ", "    "], if blink { C_WHITE } else { C_DIM });
             } else if c.kind == Kind::Ember && c.charge > 0 {
-                scr.put(sx, sy, "^^", if blink { C_YELLOW } else { C_RED });
+                sprite(scr, sx, sy, "^^", ["^^^^", "(°°)"], if blink { C_YELLOW } else { C_RED });
             } else {
-                let s = match c.kind { Kind::Grub => if self.tick / 6 % 2 == 0 { "Oo" } else { "oO" }, Kind::Ember => if blink { "*^" } else { "^*" } };
-                scr.put(sx, sy, s, col);
+                let (a, b) = match c.kind {
+                    Kind::Grub => if self.tick / 6 % 2 == 0 { ("Oo", ["(Oo)", " ww "]) } else { ("oO", ["(oO)", " vv "]) },
+                    Kind::Ember => if blink { ("*^", ["*^*^", "(°°)"]) } else { ("^*", ["^*^*", "(°°)"]) },
+                };
+                sprite(scr, sx, sy, a, b, col);
             }
             for (k, (x, y)) in self.flame_cells(c).into_iter().enumerate() {
                 let (sx, sy) = at(x, y);
-                scr.put(sx, sy, "≈≈", [C_RED, C_ORANGE, C_YELLOW][(self.tick as usize / 2 + k) % 3]);
+                sprite(scr, sx, sy, "≈≈", ["≈≈≈≈", "≈≈≈≈"], [C_RED, C_ORANGE, C_YELLOW][(self.tick as usize / 2 + k) % 3]);
             }
         }
 
         let (sx, sy) = at(self.px, self.py);
         if self.dead > 0 {
-            scr.put(sx, sy, if blink { "><" } else { "**" }, C_RED);
+            if blink { sprite(scr, sx, sy, "><", ["><><", "<><>"], C_RED) } else { sprite(scr, sx, sy, "**", ["****", "****"], C_RED) }
         } else if !self.over {
             let (lamp, lx) = match self.face { (1, _) => (">", 1), (-1, _) => ("<", 0), (_, -1) => ("^", 1), _ => ("v", 1) };
-            scr.put(sx + 1 - lx, sy, "Θ", C_LIGHT_CYAN);
-            scr.put(sx + lx, sy, lamp, C_YELLOW);
+            if big {
+                // head and legs, then the lamp at (column, row) in the cell
+                let (head, legs, lc, lr) = match self.face { (1, _) => (" Θ", " ╨", 2, 0), (-1, _) => ("  Θ", "  ╨", 1, 0), (_, -1) => (" Θ", " ╨", 2, 0), _ => (" Θ", " ╨", 2, 1) };
+                scr.put(sx, sy, head, C_LIGHT_CYAN);
+                scr.put(sx, sy + 1, legs, C_LIGHT_CYAN);
+                scr.put(sx + lc, sy + lr, lamp, C_YELLOW);
+            } else {
+                scr.put(sx + 1 - lx, sy, "Θ", C_LIGHT_CYAN);
+                scr.put(sx + lx, sy, lamp, C_YELLOW);
+            }
         }
+
+        // the border and HUD go last, so wide balloons never cover them
+        for y in oy..oy + GH * ch {
+            scr.put(ox - 1, y, "│", C_DIM);
+            scr.put(ox + GW * cw, y, "│", C_DIM);
+        }
+        scr.fill(0, 0, scr.w, 1);
+        scr.put(ox, 0, &format!("SCORE {:06}", self.score), C_YELLOW);
+        scr.put(ox + 15, 0, &format!("HI {:06}", hi), C_GOLD);
+        scr.put(ox + 28, 0, &format!("LEVEL {}", self.level), C_LIGHT_CYAN);
+        for i in 0..self.lives.min(5) as i32 { scr.put(ox + GW * cw - 2 - 3 * i, 0, "Θ>", C_LIGHT_CYAN); }
 
         for t in &self.texts {
             let (sx, sy) = at(t.x, t.y);
@@ -467,7 +504,7 @@ impl Game for Burrow {
             else if self.intro > 0 && !self.over { Some((format!("LEVEL {}   GET READY", self.level), C_YELLOW)) }
             else { None };
         if let Some((m, col)) = msg {
-            let y = oy + GH / 2;
+            let y = oy + GH * ch / 2;
             scr.fill(scr.center(&m) - 2, y - 1, m.chars().count() + 4, 3);
             scr.put_center(y, &m, col);
         }
@@ -555,6 +592,9 @@ mod tests {
             g.draw(&mut scr, 0);
             let t = scr.text();
             assert!(t.contains("SCORE") && t.contains("▒"));
+            // 200x50 has room for 2x: the border then runs 2 rows per cell
+            let border = t.lines().filter(|l| l.contains('│')).count() as i32;
+            assert!(if w == 200 { border >= GH * 2 } else { border < GH * 2 }, "{w}x{h}: {border}");
         }
     }
 }
