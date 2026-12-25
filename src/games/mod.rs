@@ -20,10 +20,12 @@ pub const ALL: [&Info; 7] = [&sentinel::INFO, &meteors::INFO, &burrow::INFO, &vo
 fn screenshots() {
     use crate::common::{Key, Rng, Screen};
     std::fs::create_dir_all("docs/screenshots").unwrap();
-    for (info, frames) in ALL.iter().zip([400, 300, 500, 300, 250, 350, 200]) {
+    for (info, frames) in ALL.iter().zip([400, 300, 500, 300, 250, 350, 0]) {
         let (w, h) = (80, 24);
         let mut g = (info.make)(w, h, 12345);
         let mut rng = Rng::new(99);
+        // Crypt gets a set-up scene; the rest play themselves for a while
+        let frames = if info.id == "crypt" { g = crypt::screenshot(); 0 } else { frames };
         for f in 0..frames {
             // a few random keys a second, fire most of all
             if f % 4 == 0 {

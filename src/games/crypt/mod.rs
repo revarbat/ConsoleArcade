@@ -42,8 +42,9 @@ static GHOST: Art = [&["  .--.  ", " ( oo ) ", " |    | ", " \\/\\/\\/ "], &[".-
 static TROLL: Art = [&["   ___   ", "  (o o)  ", " /|===|\\ ", " \\|   |/ ", "  |_|_|  "], &["(o o)", "|===|", "|_|_|"], &["(oo)", "|==|"], &["T"]];
 static MAGE: Art = [&["   /\\   ", "  /**\\  ", " (o_o)* ", " /|~~|\\ ", "  /__\\  "], &[" /\\ ", "(o_o)*", "/__\\"], &["/\\", "(o)"], &["m"]];
 static DRAGON: Art = [
+    &[" /\\   _/\\_/\\_   /\\ ", "/  \\ ( o   o ) /  \\", "\\/\\ \\ \\ vvv / / /\\/", "   \\_\\/|~~~|\\/_/   ", "      /|   |\\      ", "      ^^   ^^      "],
     &["/\\ _/\\_ /\\", "\\ (o  o) /", " \\( vv )/ ", "  /|~~|\\  ", "  ^^  ^^  "],
-    &["/\\(oo)/\\", " \\(vv)/ "], &["(oo)", "/vv\\"], &["D"],
+    &["/\\(oo)/\\", " \\(vv)/ "], &["D"],
 ];
 static ARROW: Art = [&["-=>"], &["->"], &["-"], &["."]];
 static FIRE: Art = [&[" .*. ", "*(@)*", " '*' "], &["(@)"], &["@"], &["*"]];
@@ -558,6 +559,18 @@ impl Game for Crypt {
     fn resize(&mut self, _w: usize, _h: usize) {}
     fn score(&self) -> u32 { self.score }
     fn over(&self) -> bool { self.hp <= 0 }
+}
+
+/// The README screenshot: deep in the crypt, the dragon breathing fire down the hall at you.
+#[cfg(test)]
+pub fn screenshot() -> Box<dyn Game> {
+    let mut g = tests::on(&["###########", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "###########"], 5, 6);
+    (g.floor, g.score, g.gold, g.hp, g.mp, g.msg) = (7, 18450, 1230, 14, 7, ("a dragon!".into(), 90));
+    g.monsters.push(Monster::new(Kind::Dragon, 5, 5, 7));
+    g.monsters.push(Monster::new(Kind::Skeleton, 3, 2, 7));
+    g.items.push(Item { x: 7, y: 3, loot: Loot::Gold(50) });
+    g.look();
+    Box::new(g)
 }
 
 #[cfg(test)]
