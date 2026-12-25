@@ -410,13 +410,13 @@ impl Crypt {
                 if !self.map.seen[(y * self.map.w + x) as usize] { continue; }
                 let sy = oy + y;
                 if sy < 1 || sy > scr.h as i32 - 2 { continue; }
-                let (s, col) = match self.map.get(x, y) { Cell::Wall => ("##", 244), Cell::Floor => (". ", C_DIM), Cell::Stairs => ("> ", C_GOLD) };
+                let (s, col) = match self.map.get(x, y) { Cell::Wall => ("##", 244), Cell::Floor => (". ", C_DIM), Cell::Stairs => ("= ", C_GOLD) };
                 scr.put(ox + x * 2, sy, s, col);
             }
         }
-        scr.put(ox + self.pos.0 * 2, oy + self.pos.1, "@", C_YELLOW);
-        let facing = match self.dir { Dir::N => "north", Dir::E => "east", Dir::S => "south", Dir::W => "west" };
-        scr.put_center(scr.h as i32 - 1, &format!("MAP   you @ face {}   > stairs   m = back", facing), C_CYAN);
+        let (you, facing) = match self.dir { Dir::N => ("^", "north"), Dir::E => (">", "east"), Dir::S => ("V", "south"), Dir::W => ("<", "west") };
+        scr.put(ox + self.pos.0 * 2, oy + self.pos.1, you, C_YELLOW);
+        scr.put_center(scr.h as i32 - 1, &format!("MAP   you {} face {}   = stairs   m back", you, facing), C_CYAN);
     }
 }
 
@@ -547,6 +547,19 @@ mod tests {
     fn put(g: &mut Crypt, kind: Kind, x: i32, y: i32) {
         g.monsters.push(Monster::new(kind, x, y, 1));
         g.monsters.last_mut().unwrap().cd = 1; // acts on the next update
+    }
+
+    #[test]
+    fn map_shows_stairs_as_equals_and_an_arrow_for_facing() {
+        let mut g = on(&["#####", "#.>.#", "#####"], 1, 1);
+        g.map.seen.iter_mut().for_each(|s| *s = true);
+        for (dir, arrow) in [(Dir::N, "^"), (Dir::E, ">"), (Dir::S, "V"), (Dir::W, "<")] {
+            g.dir = dir;
+            let mut scr = Screen::new(60, 20);
+            g.draw_map(&mut scr);
+            let row = scr.text().lines().nth(10).unwrap().to_string();
+            assert!(row.contains(&format!("{arrow} = . ")), "{row:?}");
+        }
     }
 
     #[test]
