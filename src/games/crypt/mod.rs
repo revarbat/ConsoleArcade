@@ -200,7 +200,8 @@ impl Crypt {
 
     fn monster_at(&self, x: i32, y: i32) -> Option<usize> { self.monsters.iter().position(|m| (m.x, m.y) == (x, y)) }
 
-    /// Monsters and loot for this floor, away from the start. Gives up on squares it can't find.
+    /// Monsters and loot for this floor, away from the start. Gives up on squares it can't
+    /// find, except for the dragon, which gets one dug out if need be.
     fn populate(&mut self) {
         let kinds = (1 + self.floor as usize).min(KINDS.len());
         let n = (3 + self.floor * 2).min(20);
@@ -210,15 +211,31 @@ impl Crypt {
                 && g.monster_at(x, y).is_none() && !g.items.iter().any(|it| (it.x, it.y) == (x, y));
             let spot = (0..100).map(|_| (self.rng.below(self.map.w as usize) as i32, self.rng.below(self.map.h as usize) as i32))
                 .collect::<Vec<_>>().into_iter().find(|&(x, y)| free(self, x, y));
+            let dragon = k == 0 && self.floor >= DRAGON_FLOOR;
+            let spot = if spot.is_none() && dragon { self.dragon_room(far) } else { spot };
             let Some((x, y)) = spot else { continue };
             if k < n {
-                let kind = if k == 0 && self.floor >= DRAGON_FLOOR { Kind::Dragon } else { KINDS[self.rng.below(kinds)] };
+                let kind = if dragon { Kind::Dragon } else { KINDS[self.rng.below(kinds)] };
                 self.monsters.push(Monster::new(kind, x, y, self.floor));
             } else {
                 let loot = if k == n { Loot::Potion } else { Loot::Gold(10 * (1 + self.rng.below(5) as u32) * self.floor) };
                 self.items.push(Item { x, y, loot });
             }
         }
+    }
+
+    /// A square for the dragon when the random tries found none: the farthest free floor
+    /// square at least `far` from you, or else the farthest wall beside one, dug out.
+    fn dragon_room(&mut self, far: i32) -> Option<(i32, i32)> {
+        let (px, py) = self.pos;
+        let dist = |&(x, y): &(i32, i32)| (x - px).abs() + (y - py).abs();
+        let inner: Vec<(i32, i32)> = (1..self.map.h - 1).flat_map(|y| (1..self.map.w - 1).map(move |x| (x, y))).filter(|p| dist(p) >= far).collect();
+        let floor = |x: i32, y: i32| self.map.get(x, y) == Cell::Floor;
+        if let Some(&p) = inner.iter().filter(|&&(x, y)| floor(x, y) && self.monster_at(x, y).is_none()).max_by_key(|p| dist(p)) { return Some(p); }
+        let &(x, y) = inner.iter().filter(|&&(x, y)| self.map.get(x, y) == Cell::Wall
+            && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| floor(x + d.0, y + d.1))).max_by_key(|p| dist(p))?;
+        self.map.set(x, y, Cell::Floor);
+        Some((x, y))
     }
 
     fn hit_monster(&mut self, i: usize, dmg: i32) {
@@ -581,6 +598,17 @@ mod tests {
         let hp = g.hp;
         for _ in 0..20 { g.update(&mut vec![]); }
         assert!(g.hp < hp, "the flames reached us");
+    }
+
+    #[test]
+    fn dragon_gets_a_square_dug_out_when_the_floor_has_no_room() {
+        // every floor square is closer than 5 to the start: the wall at the corridor's end is dug out
+        let mut g = on(&["########", "#.....##", "########"], 1, 1);
+        g.floor = DRAGON_FLOOR;
+        g.populate();
+        let d = g.monsters.iter().find(|m| m.kind == Kind::Dragon).expect("a dragon");
+        assert_eq!((d.x, d.y), (6, 1));
+        assert_eq!(g.map.get(6, 1), Cell::Floor);
     }
 
     #[test]
