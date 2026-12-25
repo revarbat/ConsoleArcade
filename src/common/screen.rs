@@ -87,6 +87,43 @@ impl Screen {
         self.cells.chunks(self.w).map(|r| r.iter().map(|c| c.0).collect::<String>()).collect::<Vec<_>>().join("\n")
     }
 
+    /// The frame as an SVG picture in xterm colours, for the README screenshots.
+    /// Each run of one colour is stretched to its cells, so columns line up in any font.
+    #[cfg(test)]
+    pub fn svg(&self) -> String {
+        let rgb = |c: u8| -> (u8, u8, u8) {
+            const BASIC: [(u8, u8, u8); 16] = [(0, 0, 0), (205, 0, 0), (0, 205, 0), (205, 205, 0), (0, 0, 238), (205, 0, 205), (0, 205, 205), (229, 229, 229),
+                (127, 127, 127), (255, 0, 0), (0, 255, 0), (255, 255, 0), (92, 92, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255)];
+            let lv = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
+            match c {
+                0..=15 => BASIC[c as usize],
+                16..=231 => { let n = c - 16; (lv(n / 36), lv(n / 6 % 6), lv(n % 6)) }
+                _ => { let g = 8 + 10 * (c - 232); (g, g, g) }
+            }
+        };
+        let (cw, ch) = (9.0, 18.0);
+        let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n\
+            <rect width=\"100%\" height=\"100%\" rx=\"6\" fill=\"#0c0c0c\"/>\n\
+            <g font-family=\"Menlo, Consolas, 'DejaVu Sans Mono', monospace\" font-size=\"15\" xml:space=\"preserve\">\n",
+            w = self.w as f32 * cw + 16.0, h = self.h as f32 * ch + 16.0);
+        for (r, row) in self.cells.chunks(self.w).enumerate() {
+            let mut x = 0;
+            while x < row.len() {
+                let col = row[x].1;
+                let end = (x..row.len()).find(|&k| row[k].1 != col).unwrap_or(row.len());
+                let run: String = row[x..end].iter().map(|c| c.0).collect();
+                if !run.trim().is_empty() {
+                    let (cr, cg, cb) = rgb(col);
+                    let text = run.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                    out += &format!("<text x=\"{}\" y=\"{}\" fill=\"#{cr:02x}{cg:02x}{cb:02x}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{text}</text>\n",
+                        8.0 + x as f32 * cw, 8.0 + (r as f32 + 0.8) * ch, (end - x) as f32 * cw);
+                }
+                x = end;
+            }
+        }
+        out + "</g>\n</svg>\n"
+    }
+
     /// ANSI text for the whole frame. Only emits a colour code when the colour changes.
     pub fn render(&self, colors: u16) -> String {
         let mut out = String::from(if self.invert { "\x1b[H\x1b[7m" } else { "\x1b[H\x1b[27m" });

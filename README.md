@@ -58,6 +58,15 @@ These keys work in every game:
 
 Terminals do not send a key-release signal. So a held key repeats after a short delay, and in some games (Sentinel, Meteors) your ship slides to a stop when you let go.
 
+### Screenshots
+
+| | |
+|---|---|
+| ![Sentinel](docs/screenshots/sentinel.svg) Sentinel | ![Meteors](docs/screenshots/meteors.svg) Meteors |
+| ![Burrow](docs/screenshots/burrow.svg) Burrow | ![Vortex](docs/screenshots/vortex.svg) Vortex |
+| ![Armada](docs/screenshots/armada.svg) Armada | ![Swarm](docs/screenshots/swarm.svg) Swarm |
+| ![Crypt](docs/screenshots/crypt.svg) Crypt | |
+
 ### High scores
 
 Each game keeps its top 10 scores in `~/.console_arcade/<game>.scores`. When you get a high score, type your 3 initials and press Enter. To reset a table, delete its file.
@@ -89,6 +98,12 @@ To add a game: make `src/games/<id>/mod.rs` with a `pub const INFO: Info` and a 
 
 ```sh
 cargo test
+```
+
+To make the screenshots again after you change a game:
+
+```sh
+cargo test screenshots -- --ignored
 ```
 
 ## License

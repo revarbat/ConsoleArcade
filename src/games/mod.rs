@@ -11,3 +11,30 @@ pub mod swarm;
 pub mod crypt;
 
 pub const ALL: [&Info; 7] = [&sentinel::INFO, &meteors::INFO, &burrow::INFO, &vortex::INFO, &armada::INFO, &swarm::INFO, &crypt::INFO];
+
+/// Makes the README screenshots: plays each game a little, then saves a frame to
+/// docs/screenshots/<id>.svg. Run it with `cargo test screenshots -- --ignored`.
+#[cfg(test)]
+#[test]
+#[ignore]
+fn screenshots() {
+    use crate::common::{Key, Rng, Screen};
+    std::fs::create_dir_all("docs/screenshots").unwrap();
+    for (info, frames) in ALL.iter().zip([400, 300, 500, 300, 250, 350, 200]) {
+        let (w, h) = (80, 24);
+        let mut g = (info.make)(w, h, 12345);
+        let mut rng = Rng::new(99);
+        for f in 0..frames {
+            // a few random keys a second, fire most of all
+            if f % 4 == 0 {
+                let keys = [Key::Left, Key::Right, Key::Up, Key::Down, Key::Char(b' '), Key::Char(b' '), Key::Char(b' ')];
+                g.key(keys[rng.below(keys.len())]);
+            }
+            g.update(&mut vec![]);
+        }
+        let mut scr = Screen::new(w, h);
+        g.draw(&mut scr, 0);
+        println!("== {}\n{}", info.id, scr.text());
+        std::fs::write(format!("docs/screenshots/{}.svg", info.id), scr.svg()).unwrap();
+    }
+}
