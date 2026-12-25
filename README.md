@@ -54,7 +54,7 @@ These keys work in every game:
 | **Vortex** | Ride the rim of a tube and shoot what climbs up out of it. | ← → move, Space fire, `b` zapper (once a level) |
 | **Armada** | A fleet marches across and down. Hide behind the bunkers and shoot back. | ← → move, Space fire |
 | **Swarm** | A swarm flies into formation, then dives at you. A diving commander `<#>` shields its escorts: hit it first. | ← → move, Space fire |
-| **Crypt** | Crawl a dungeon seen over your shoulder in 3D. Fight what lurks and find the stairs `>` down. | ↑ ↓ step, ← → turn, Shift+← → or `A` `D` strafe, Space sword, `f` fireball, `m` map, `>` stairs |
+| **Crypt** | Crawl a dungeon seen over your shoulder in 3D. Fight what lurks (a dragon from floor 7) and find the stairs down. | ↑ ↓ step, ← → turn, Shift+← → or `A` `D` strafe, Space sword, `f` fireball, `m` map, `>` stairs |
 
 Terminals do not send a key-release signal. So a held key repeats after a short delay, and in some games (Sentinel, Meteors) your ship slides to a stop when you let go.
 

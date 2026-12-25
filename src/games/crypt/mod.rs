@@ -41,15 +41,22 @@ static ARCHER: Art = [&["  ,^,  ", " (>_<) ", " /|#|) ", "  / \\  "], &["(>_<)",
 static GHOST: Art = [&["  .--.  ", " ( oo ) ", " |    | ", " \\/\\/\\/ "], &[".--.", "(oo)", "\\/\\/"], &["(oo)"], &["~"]];
 static TROLL: Art = [&["   ___   ", "  (o o)  ", " /|===|\\ ", " \\|   |/ ", "  |_|_|  "], &["(o o)", "|===|", "|_|_|"], &["(oo)", "|==|"], &["T"]];
 static MAGE: Art = [&["   /\\   ", "  /**\\  ", " (o_o)* ", " /|~~|\\ ", "  /__\\  "], &[" /\\ ", "(o_o)*", "/__\\"], &["/\\", "(o)"], &["m"]];
+static DRAGON: Art = [
+    &["/\\ _/\\_ /\\", "\\ (o  o) /", " \\( vv )/ ", "  /|~~|\\  ", "  ^^  ^^  "],
+    &["/\\(oo)/\\", " \\(vv)/ "], &["(oo)", "/vv\\"], &["D"],
+];
 static ARROW: Art = [&["-=>"], &["->"], &["-"], &["."]];
 static FIRE: Art = [&[" .*. ", "*(@)*", " '*' "], &["(@)"], &["@"], &["*"]];
 static GOLD: Art = [&[" _$_ ", "[$$$]"], &["[$$]"], &["$"], &["."]];
 static POTION: Art = [&[" _ ", "(!)"], &["(!)"], &["!"], &["."]];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Kind { Rat, Skeleton, Archer, Ghost, Troll, Mage }
-/// In the order they start to show up, one more kind each floor.
+enum Kind { Rat, Skeleton, Archer, Ghost, Troll, Mage, Dragon }
+/// In the order they start to show up, one more kind each floor. The dragon is not
+/// in this list: it comes alone, one per floor from DRAGON_FLOOR.
 const KINDS: [Kind; 6] = [Kind::Rat, Kind::Skeleton, Kind::Archer, Kind::Ghost, Kind::Troll, Kind::Mage];
+const DRAGON_FLOOR: u32 = 7;
+const BREATH: i32 = 3; // flames in one breath, one square apart
 
 struct Stats { hp: i32, dmg: i32, speed: u32, pts: u32, col: u8, art: &'static Art }
 
@@ -62,6 +69,7 @@ impl Kind {
             Kind::Ghost => (4, 2, 18, 50, C_LIGHT_CYAN, &GHOST),
             Kind::Troll => (14, 4, 24, 80, C_DARK_GREEN, &TROLL),
             Kind::Mage => (5, 1, 16, 60, C_PURPLE, &MAGE),
+            Kind::Dragon => (30, 5, 22, 300, C_RED, &DRAGON),
         };
         Stats { hp, dmg, speed, pts, col, art }
     }
@@ -204,7 +212,7 @@ impl Crypt {
                 .collect::<Vec<_>>().into_iter().find(|&(x, y)| free(self, x, y));
             let Some((x, y)) = spot else { continue };
             if k < n {
-                let kind = KINDS[self.rng.below(kinds)];
+                let kind = if k == 0 && self.floor >= DRAGON_FLOOR { Kind::Dragon } else { KINDS[self.rng.below(kinds)] };
                 self.monsters.push(Monster::new(kind, x, y, self.floor));
             } else {
                 let loot = if k == n { Loot::Potion } else { Loot::Gold(10 * (1 + self.rng.below(5) as u32) * self.floor) };
@@ -277,6 +285,15 @@ impl Crypt {
             self.missiles.push(Missile { x, y, d: (dx.signum(), dy.signum()), dmg: if fire { 4 } else { 2 }, mine: false, fire, cd: MISSILE_FRAMES });
             self.sfx.push(if fire { Sfx::Thrust } else { Sfx::Laser });
             self.monsters[i].cd = 40;
+            return;
+        }
+        // the dragon breathes a line of flames down a clear corridor: step aside after the first
+        if kind == Kind::Dragon && dist <= 6 && self.clear_line((x, y)) && self.rng.below(2) == 0 {
+            for k in 0..BREATH as u32 {
+                self.missiles.push(Missile { x, y, d: (dx.signum(), dy.signum()), dmg: 2, mine: false, fire: true, cd: MISSILE_FRAMES * (1 + k) });
+            }
+            self.sfx.push(Sfx::Dive);
+            self.monsters[i].cd = 60;
             return;
         }
         let ghost = kind == Kind::Ghost;
@@ -547,6 +564,23 @@ mod tests {
     fn put(g: &mut Crypt, kind: Kind, x: i32, y: i32) {
         g.monsters.push(Monster::new(kind, x, y, 1));
         g.monsters.last_mut().unwrap().cd = 1; // acts on the next update
+    }
+
+    #[test]
+    fn dragon_comes_from_floor_7_and_breathes_fire() {
+        for floor in 1..=8 {
+            let mut g = Crypt::new(60, 20, floor as u64);
+            while g.floor < floor { g.descend(); }
+            let dragons = g.monsters.iter().filter(|m| m.kind == Kind::Dragon).count();
+            assert_eq!(dragons, if floor >= DRAGON_FLOOR { 1 } else { 0 }, "floor {floor}");
+        }
+        let mut g = on(&["###", "#.#", "#.#", "#.#", "#.#", "###"], 1, 4);
+        put(&mut g, Kind::Dragon, 1, 1);
+        for _ in 0..200 { g.update(&mut vec![]); if !g.missiles.is_empty() { break; } }
+        assert_eq!(g.missiles.iter().filter(|m| m.fire && !m.mine).count(), BREATH as usize, "one breath, down the corridor");
+        let hp = g.hp;
+        for _ in 0..20 { g.update(&mut vec![]); }
+        assert!(g.hp < hp, "the flames reached us");
     }
 
     #[test]
