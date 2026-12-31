@@ -600,6 +600,33 @@ pub static LICH: Art = Art { tall: 1.0, col: 141, fill: Some(54), tints: &[("oO"
  /_/=\_\ !
 "#, "*M*M*\n(O%O)$\n/=*=\\!\n/_=_\\!", "MMM\nO^O\n/_\\"] };
 /// Raises a rune, for gold.
+/// A secret door, as it falls to bits.
+pub static RUBBLE: Art = Art { tall: 0.8, col: 242, fill: None, tints: &[], sizes: &[r#"
+▒▒▒▒▒▒░▓▓▓▓▓▓▓░▒▒▒▒▒▒▒
+▒▒▒▒▒▒░▓▓▓▓▓▓▓░▒▒▒▒▒▒▒
+░░░░░░░░░░░░░░░░░░░░░░
+▓▓░▒▒▒▒▒▒▒▒░▒▒▒▒▒▒░▓▓▓
+▓▓░▒▒▒▒▒▒▒▒░▒▒▒▒▒▒░▓▓▓
+░░░░░░░░░░░░░░░░░░░░░░
+▒▒▒▒▒▒░▒▒▒▒▒▒▒░▓▓▓▓▓▓▓
+▒▒▒▒▒▒░▒▒▒▒▒▒▒░▓▓▓▓▓▓▓
+░░░░░░░░░░░░░░░░░░░░░░
+▓▓░▓▓▓▓▓▓▓▓░▒▒▒▒▒▒░▒▒▒
+▓▓░▓▓▓▓▓▓▓▓░▒▒▒▒▒▒░▒▒▒
+"#, r#"
+▒▒▒▒░▓▓▓▓▓░▒▒▒
+░░░░░░░░░░░░░░
+▓▓░▒▒▒▒▒░▒▒▒▒▒
+░░░░░░░░░░░░░░
+▒▒▒▒░▒▒▒▒▒░▓▓▓
+░░░░░░░░░░░░░░
+▓▓░▓▓▓▓▓░▒▒▒▒▒
+"#, r#"
+▒▒▒░▓▓▓
+▓░▒▒▒░▒
+▒▒▒░▓▓▓
+"#] };
+
 pub static ALTAR: Art = Art { tall: 0.5, col: 250, fill: Some(240), tints: &[("*", C_WHITE), ("$", C_GOLD), ("^", C_ORANGE), ("z", C_YELLOW), ("+", C_PINK), ("~", 201)], sizes: &[r#"
       ~  *  ~
      ~  ~*~  ~
@@ -1207,7 +1234,7 @@ mod tests {
     fn fit_picks_the_biggest_that_fits() {
         assert_eq!(SKELETON.fit(9.3).len(), 9);
         assert_eq!(SKELETON.fit(0.1).len(), 2, "never nothing");
-        for a in [&RAT, &SKELETON, &ARCHER, &GHOST, &TROLL, &MAGE, &DRAGON, &BAT[0], &BAT[1], &SLIME, &SPIDER, &MINOTAUR, &KNIGHT, &MIMIC, &NECROMANCER, &LICH, &ALTAR, &WRAITH, &SKELETON_UP, &TROLL_UP, &RAT_UP, &GHOST_UP, &SPIDER_UP, &MINOTAUR_UP, &KNIGHT_UP, &DRAGON_UP, &BONES, &WEB, &ARROW, &FIRE, &GOLD, &POTION, &HEART, &CRYSTAL] {
+        for a in [&RAT, &SKELETON, &ARCHER, &GHOST, &TROLL, &MAGE, &DRAGON, &BAT[0], &BAT[1], &SLIME, &SPIDER, &MINOTAUR, &KNIGHT, &MIMIC, &NECROMANCER, &LICH, &ALTAR, &WRAITH, &SKELETON_UP, &TROLL_UP, &RAT_UP, &GHOST_UP, &SPIDER_UP, &MINOTAUR_UP, &KNIGHT_UP, &DRAGON_UP, &BONES, &WEB, &ARROW, &FIRE, &GOLD, &POTION, &HEART, &CRYSTAL, &RUBBLE] {
             assert!(a.sizes.windows(2).all(|p| p[0].trim().lines().count() >= p[1].trim().lines().count()), "sizes go down");
         }
     }

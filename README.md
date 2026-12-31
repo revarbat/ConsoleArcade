@@ -56,7 +56,7 @@ These keys work in every game:
 | **Swarm** | A swarm flies into formation, then dives at you. A diving commander `<#>` shields its escorts: hit it first. | ← → move, Space fire |
 | **Crypt** | Crawl a dungeon seen over your shoulder in 3D. Fight 17 kinds of monster with sword and runes, find each floor's treasure, and beat the lich king on floor 10. | ↑ ↓ step, ← → turn, Shift+← → or `A` `D` strafe, Space sword, `1`-`4` pick runes, `f` cast, `g` spell book, `m` map, `>` stairs or altar |
 
-In Crypt, one or two runes make a spell: 14 in all. You start with fire (`1`) and frost (`2`), and find storm (`3`) and spirit (`4`) on the way down. Press the runes, then `f`. The spell book (`g`) lists what you can cast. A monster shows `/!\` just before it strikes: step away, and it hits nothing. Altars make a rune stronger for gold.
+In Crypt, one or two runes make a spell: 14 in all. You start with fire (`1`) and frost (`2`), and find storm (`3`) and spirit (`4`) on the way down. Press the runes, then `f`. The spell book (`g`) lists what you can cast. A monster shows `/!\` just before it strikes: step away, and it hits nothing. Altars make a rune stronger for gold. Most floors hide a secret room: look for a thin crack in a wall close by, and hit it with your sword.
 
 Terminals do not send a key-release signal. So a held key repeats after a short delay, and in some games (Sentinel, Meteors) your ship slides to a stop when you let go.
 

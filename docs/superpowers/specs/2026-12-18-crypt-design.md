@@ -138,3 +138,7 @@ known small map draws the expected wall characters.
   walk round walls. The lich king on floor 10 seals the stairs; after it, play is endless.
 - Each floor hides a guarded treasure. Hunters come if you stay on a floor too long.
 - `cargo test crypt_balance -- --ignored --nocapture` lets a bot play 80 runs, for tuning.
+- Secret doors: 1 or 2 on a floor, where the rock has room. A thin crack shows from close by,
+  and only the sword opens one (the user's pick, over walking in or a search key). Behind it is a
+  small room with a prize, sometimes a guard, and about half the time a second door to another
+  place. Stairs, runes and altars are never hidden there.

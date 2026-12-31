@@ -140,6 +140,8 @@ struct Hit {
     u: f32,
     /// Which wall plane: walls on one plane join up into one long wall.
     plane: i32,
+    /// The wall square.
+    cell: (i32, i32),
     /// The spot, a little in front of the wall.
     at: (f32, f32),
 }
@@ -176,8 +178,8 @@ impl Cam {
             if side { cell.0 += d.0.signum() as i32; t.0 += 1.0 / d.0.abs(); } else { cell.1 += d.1.signum() as i32; t.1 += 1.0 / d.1.abs(); }
             if !map.open(cell.0, cell.1) {
                 let at = (p.0 + d.0 * (far - 0.01), p.1 + d.1 * (far - 0.01));
-                return Some(if side { Hit { z, u: p.1 + d.1 * far, plane: cell.0 * 2 + (d.0 > 0.0) as i32, at } }
-                    else { Hit { z, u: p.0 + d.0 * far, plane: (cell.1 * 2 + (d.1 > 0.0) as i32) ^ 0x4000, at } });
+                return Some(if side { Hit { z, u: p.1 + d.1 * far, plane: cell.0 * 2 + (d.0 > 0.0) as i32, cell, at } }
+                    else { Hit { z, u: p.0 + d.0 * far, plane: (cell.1 * 2 + (d.1 > 0.0) as i32) ^ 0x4000, cell, at } });
             }
         }
     }
@@ -221,12 +223,27 @@ fn on_wall(sc: &Scene, hit: &Hit, v: f32, fine: bool) -> Option<(char, u8)> {
     }
 }
 
+/// Past this the crack round a secret door does not show. The wall right in front of you is at 1.5.
+const CRACK_FAR: f32 = 3.0;
+
+/// The thin crack round a secret door, if it runs here: straight across the stones, as faint as
+/// mortar (false) but for one black chip on each side (true). All faint, and nobody finds it; all
+/// black, and nobody can miss it.
+fn crack(u: f32, v: f32, du: f32, dv: f32) -> Option<bool> {
+    let (side, top) = ((u - 0.5).abs() - 0.3, v - 0.2);
+    let chip = if u < 0.5 { 0.3..0.48 } else { 0.5..0.68 };
+    if side.abs() <= du / 2.0 && top > 0.0 { return Some(chip.contains(&v)); }
+    (top.abs() <= dv / 2.0 && side < 0.0).then_some(false)
+}
+
 /// One screen cell of a stone wall, `v` = 0..1 down from the ceiling; `du` and `dv` are the
 /// size of the cell in squares along the wall and in wall heights.
 fn stone(sc: &Scene, hit: &Hit, v: f32, du: f32, dv: f32) -> (char, u8) {
     let ew = if hit.plane & 0x4000 == 0 { -0.08 } else { 0.0 }; // walls facing east and west get less light
     let tone = |up: f32, id: u32| sc.tone(hit.at.0, hit.at.1, hit.z, ew + up, id);
-    if let Some(cell) = on_wall(sc, hit, v, du < 0.09 && dv < 0.06) { return cell; }
+    if sc.map.secret_door(hit.cell) {
+        if let Some(black) = crack(hit.u.fract(), v, du, dv).filter(|_| hit.z < CRACK_FAR) { return if black { (' ', 0) } else { ('░', tone(-0.12, 0)) }; }
+    } else if let Some(cell) = on_wall(sc, hit, v, du < 0.09 && dv < 0.06) { return cell; }
     // fewer, bigger courses when the wall is small on the screen: a course needs 3 rows to read
     let Some(c) = [6.0, 4.0, 2.0].into_iter().find(|c| dv * c <= 0.34) else { return ('▒', tone(0.0, 0)) };
     let row = (v * c).floor();
@@ -412,6 +429,22 @@ mod tests {
         draw_view(&mut scr, &scene(&m, Eye { x: 3.0, y: 3.0, ang: 0.0 }));
         let g = geom(100, 30);
         assert!(wall(&scr, 10, g.y0.round() as usize));
+    }
+
+    #[test]
+    fn a_secret_door_shows_only_from_close_by() {
+        // a wall that is bare without the door too, so the crack is the only difference
+        let x = (1..20).find(|&x| hash(x, 0x4000, 77) % 7 > 2).unwrap();
+        let shot = |y: f32, secret: bool| {
+            let mut m = Map::new(21, 6);
+            for y in 1..5 { m.set(x, y, Cell::Floor); }
+            if secret { m.secrets.push(crate::games::crypt::map::Secret { room: vec![], way: vec![], doors: vec![(x, 0)] }); }
+            let mut scr = Screen::new(80, 24);
+            draw_view(&mut scr, &scene(&m, Eye { x: x as f32, y, ang: 0.0 }));
+            scr.render(256)
+        };
+        assert!(shot(1.0, true) != shot(1.0, false), "right in front of it");
+        assert!(shot(4.0, true) == shot(4.0, false), "not from afar");
     }
 
     #[test]

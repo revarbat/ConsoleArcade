@@ -4,6 +4,15 @@ use crate::common::Rng;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cell { Wall, Floor, Stairs }
 
+/// A hidden room and the way to it. All of it is wall until a door is broken, so nothing walks
+/// in or out, and the map gives nothing away.
+pub struct Secret {
+    pub room: Vec<(i32, i32)>,
+    pub way: Vec<(i32, i32)>,
+    /// The wall squares that show a crack: one, or two if the way leads on to another place.
+    pub doors: Vec<(i32, i32)>,
+}
+
 pub struct Map {
     pub w: i32,
     pub h: i32,
@@ -12,6 +21,7 @@ pub struct Map {
     pub seen: Vec<bool>,
     /// Wall torches: the open square and the side of it the torch hangs on.
     pub torches: Vec<((i32, i32), (i32, i32))>,
+    pub secrets: Vec<Secret>,
     /// Torchlight on each square, 0..1.
     light: Vec<f32>,
 }
@@ -20,12 +30,60 @@ pub struct Map {
 const REACH: f32 = 5.0;
 
 impl Map {
-    pub fn new(w: i32, h: i32) -> Map { Map { w, h, cells: vec![Cell::Wall; (w * h) as usize], seen: vec![false; (w * h) as usize], torches: vec![], light: vec![0.0; (w * h) as usize] } }
+    pub fn new(w: i32, h: i32) -> Map { Map { w, h, cells: vec![Cell::Wall; (w * h) as usize], seen: vec![false; (w * h) as usize], torches: vec![], secrets: vec![], light: vec![0.0; (w * h) as usize] } }
     pub fn inside(&self, x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < self.w && y < self.h }
     /// Outside the map is wall.
     pub fn get(&self, x: i32, y: i32) -> Cell { if self.inside(x, y) { self.cells[(y * self.w + x) as usize] } else { Cell::Wall } }
     pub fn set(&mut self, x: i32, y: i32, c: Cell) { if self.inside(x, y) { self.cells[(y * self.w + x) as usize] = c; } }
     pub fn open(&self, x: i32, y: i32) -> bool { self.get(x, y) != Cell::Wall }
+
+    /// Is this wall square a secret door?
+    pub fn secret_door(&self, p: (i32, i32)) -> bool { self.secrets.iter().any(|s| s.doors.contains(&p)) }
+
+    /// Breaks the secret door at p, if there is one, and opens all that lies behind it.
+    pub fn break_door(&mut self, p: (i32, i32)) -> Option<Secret> {
+        let s = self.secrets.swap_remove(self.secrets.iter().position(|s| s.doors.contains(&p))?);
+        for &(x, y) in s.room.iter().chain(&s.way) { self.set(x, y, Cell::Floor); }
+        Some(s)
+    }
+
+    /// Hides one more room in the solid rock, if a random try finds a place for it.
+    fn hide(&mut self, rng: &mut Rng) {
+        const WAYS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        const LONGEST: i32 = 5;
+        for _ in 0..200 {
+            let (w, h) = (1 + rng.below(3) as i32, 1 + rng.below(3) as i32);
+            if w * h < 2 { continue; }
+            let (x0, y0) = (1 + rng.below((self.w - w - 1) as usize) as i32, 1 + rng.below((self.h - h - 1) as usize) as i32);
+            let rock = |x: i32, y: i32| !self.open(x, y) && !self.secrets.iter().any(|s| s.room.contains(&(x, y)) || s.way.contains(&(x, y)));
+            if !(y0 - 1..=y0 + h).all(|y| (x0 - 1..=x0 + w).all(|x| rock(x, y))) { continue; }
+            let room: Vec<(i32, i32)> = (y0..y0 + h).flat_map(|y| (x0..x0 + w).map(move |x| (x, y))).collect();
+            // straight ways out through rock, with rock on both sides; the last square is the door
+            let mut ways: Vec<Vec<(i32, i32)>> = vec![];
+            for &(x, y) in &room {
+                for d in WAYS {
+                    if room.contains(&(x + d.0, y + d.1)) { continue; }
+                    let at = |k: i32| (x + d.0 * k, y + d.1 * k);
+                    let way: Vec<_> = (1..=LONGEST).map(at).take_while(|p| rock(p.0, p.1) && rock(p.0 + d.1, p.1 + d.0) && rock(p.0 - d.1, p.1 - d.0)).collect();
+                    let (Some(&door), out) = (way.last(), at(way.len() as i32 + 1)) else { continue };
+                    let torch = self.torches.iter().any(|(p, d)| (p.0 + d.0, p.1 + d.1) == door);
+                    if self.get(out.0, out.1) == Cell::Floor && !torch { ways.push(way); }
+                }
+            }
+            if ways.is_empty() { continue; }
+            let mut way = ways.swap_remove(rng.below(ways.len()));
+            let mut doors = vec![way[way.len() - 1]];
+            // half of them go on to somewhere else: a door well away from the first
+            ways.retain(|w| { let (a, b) = (w[w.len() - 1], doors[0]); (a.0 - b.0).abs() + (a.1 - b.1).abs() > 4 });
+            if !ways.is_empty() && rng.below(2) == 0 {
+                let on = ways.swap_remove(rng.below(ways.len()));
+                doors.push(on[on.len() - 1]);
+                way.extend(on);
+            }
+            self.secrets.push(Secret { room, way, doors });
+            return;
+        }
+    }
 
     /// Steps to walk to p from every square; u32::MAX where there is no way.
     pub fn steps_to(&self, p: (i32, i32)) -> Vec<u32> {
@@ -122,6 +180,7 @@ pub fn generate(rng: &mut Rng) -> (Map, (i32, i32)) {
         let near = |t: &((i32, i32), (i32, i32))| (t.0 .0 - p.0).abs() + (t.0 .1 - p.1).abs() < 9;
         if m.get(p.0, p.1) == Cell::Floor && !m.open(p.0 + d.0, p.1 + d.1) && !m.torches.iter().any(near) { m.hang(p, d); }
     }
+    for _ in 0..1 + rng.below(2) { m.hide(rng); }
     (m, centers[s])
 }
 
@@ -176,6 +235,31 @@ mod tests {
             assert_eq!(stairs, 1, "seed {}", seed);
             assert!(m.torches.len() >= 3 && m.torches.iter().all(|&(p, d)| m.open(p.0, p.1) && !m.open(p.0 + d.0, p.1 + d.1)), "torches hang on walls");
         }
+    }
+
+    #[test]
+    fn secrets_are_shut_off_until_a_door_breaks() {
+        let (mut some, mut two) = (0, 0);
+        for seed in 1..=200 {
+            let (mut m, start) = generate(&mut Rng::new(seed));
+            some += !m.secrets.is_empty() as u32;
+            while let Some(s) = m.secrets.first() {
+                let (room, doors) = (s.room.clone(), s.doors.clone());
+                two += (doors.len() == 2) as u32;
+                let inner = |p: &(i32, i32)| p.0 > 0 && p.1 > 0 && p.0 < m.w - 1 && p.1 < m.h - 1;
+                assert!(room.iter().chain(&s.way).all(|p| inner(p) && !m.open(p.0, p.1)), "seed {seed}: in solid rock");
+                for d in &doors {
+                    let near = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|s| m.open(d.0 + s.0, d.1 + s.1)).count();
+                    assert_eq!(near, 1, "seed {seed}: a door shows on one side only");
+                }
+                assert!(m.break_door((0, 0)).is_none() && m.break_door(doors[doors.len() - 1]).is_some());
+                let steps = m.steps_to(start);
+                assert!(room.iter().chain(&doors).all(|p| steps[(p.1 * m.w + p.0) as usize] != u32::MAX), "seed {seed}: you can walk in");
+                assert!(m.torches.iter().all(|&(p, d)| !m.open(p.0 + d.0, p.1 + d.1)), "seed {seed}: no torch hangs in the air");
+            }
+        }
+        println!("{some} of 200 floors have a secret; {two} go on to another place");
+        assert!(some >= 180 && two >= 20, "{some} floors, {two} with two doors");
     }
 
     #[test]

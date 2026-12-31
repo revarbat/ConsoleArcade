@@ -711,8 +711,31 @@ impl Crypt {
         let f = self.dir.step();
         match self.monster_at(self.pos.0 + f.0, self.pos.1 + f.1) {
             Some(i) => if !self.blocks(i) { self.hit_monster(i, SWORD_DMG, None) },
-            None => self.sfx.push(Sfx::Thrust),
+            None => {
+                let p = (self.pos.0 + f.0, self.pos.1 + f.1);
+                if self.map.open(p.0, p.1) { self.sfx.push(Sfx::Thrust); } else if !self.break_door(p) { self.sfx.push(Sfx::Hit); }
+            }
         }
+    }
+
+    /// Breaks the secret door at p, if there is one. The prize lies at the far end, one time in three under guard.
+    fn break_door(&mut self, p: (i32, i32)) -> bool {
+        let Some(s) = self.map.break_door(p) else { return false };
+        let far = |q: &&(i32, i32)| (q.0 - p.0).abs() + (q.1 - p.1).abs();
+        if let Some(&(x, y)) = s.room.iter().max_by_key(far) {
+            let loot = if self.rng.below(3) == 0 { Loot::Elixir } else { Loot::Gold((60 + 10 * self.rng.below(5) as u32) * self.floor) };
+            self.items.push(Item { x, y, loot });
+            if self.rng.below(3) == 0 {
+                let guard = [Kind::Skeleton, Kind::Slime, Kind::Troll, Kind::Wraith][(self.floor as usize / 2).min(3)];
+                if let Some(&(x, y)) = s.room.iter().find(|&&q| q != (x, y) && self.monster_at(q.0, q.1).is_none()) { self.monsters.push(Monster::new(guard, x, y, self.floor)); }
+            }
+        }
+        self.dying.push((&RUBBLE, (p.0 as f32, p.1 as f32, 0.0), DYING_FRAMES));
+        self.paths = (vec![], (-1, -1)); // there are new ways to walk
+        self.sfx.push(Sfx::Boom);
+        self.say("a secret door crumbles!");
+        self.look();
+        true
     }
 
     /// Loads a rune; a third one starts a new spell.
@@ -1576,6 +1599,29 @@ mod tests {
     }
 
     #[test]
+    fn the_sword_opens_a_secret_door() {
+        let (mut prizes, mut guards) = (0, 0);
+        for seed in 1..30 {
+            let mut g = Crypt::new(60, 20, seed);
+            let Some(door) = g.map.secrets.first().map(|s| s.doors[0]) else { continue };
+            let dir = [Dir::N, Dir::E, Dir::S, Dir::W].into_iter().find(|d| g.map.open(door.0 - d.step().0, door.1 - d.step().1)).unwrap();
+            (g.monsters, g.items) = (vec![], vec![]);
+            (g.pos, g.dir) = ((door.0 - dir.step().0, door.1 - dir.step().1), dir);
+            g.key(Key::Up);
+            assert_eq!(g.pos, (door.0 - dir.step().0, door.1 - dir.step().1), "shut: you can't just walk in");
+            g.key(Key::Char(b' '));
+            assert!(g.map.open(door.0, door.1) && g.items.len() == 1);
+            prizes += 1;
+            guards += g.monsters.len();
+            for _ in 0..3 { g.update(&mut vec![]); }
+            g.monsters.clear();
+            g.key(Key::Up);
+            assert_eq!(g.pos, door);
+        }
+        assert!(prizes > 20 && (1..prizes).contains(&guards), "{guards} guards for {prizes} prizes");
+    }
+
+    #[test]
     fn ghost_walks_through_wall() {
         let mut g = on(&["#####", "#.#.#", "#####"], 3, 1);
         put(&mut g, Kind::Ghost, 1, 1);
@@ -2079,6 +2125,15 @@ mod tests {
         let mut g = on(&HALL, 5, 5);
         g.fade = FADE_FRAMES / 2;
         v.push(("fade".into(), g));
+        // a secret door ahead, one on your left, and the first one as it falls
+        for (n, (x, y), dir) in [(0, (5, 1), Dir::N), (1, (5, 2), Dir::N), (2, (1, 4), Dir::N), (3, (5, 1), Dir::N), (4, (5, 1), Dir::N)] {
+            let mut g = on(&["###########", "###########", "###########", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "###########"], x, y + 2);
+            let door = if n == 2 { (0, 6) } else { (5, 2) };
+            g.dir = dir;
+            g.map.secrets = vec![map::Secret { room: vec![(5, 1), (4, 1)], way: vec![door], doors: vec![door] }];
+            if n > 2 { g.key(Key::Char(b' ')); for _ in 0..if n == 3 { 3 } else { 40 } { g.update(&mut vec![]); } }
+            v.push((format!("secret{n}"), g));
+        }
         let mut g = Crypt::new(60, 20, 7);
         (g.known, g.show_book) = (vec![Rune::Fire, Rune::Frost, Rune::Storm], true);
         v.push(("book".into(), g));
