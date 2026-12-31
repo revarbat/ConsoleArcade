@@ -32,6 +32,8 @@ pub struct Sprite {
     pub mark: Option<(&'static str, u8)>,
     /// How much of it has fallen to dust, 0..1.
     pub gone: f32,
+    /// Shows through walls, as a shade.
+    pub through: bool,
 }
 
 /// Where you stand and which way you look. In between squares and facings while you move.
@@ -397,7 +399,11 @@ pub fn draw_view(scr: &mut Screen, sc: &Scene) {
             let y = feet - (lines.len() as i32 - 1 - i);
             for k in -1..=lines[0].len() as i32 {
                 let x = x0 + k;
-                if x < 0 || x >= w || y < top || y > bot || hits[x as usize].is_some_and(|h| h.z < z - 0.5) { continue; }
+                if x < 0 || x >= w || y < top || y > bot { continue; }
+                if hits[x as usize].is_some_and(|h| h.z < z - 0.5) {
+                    if sp.through && solid(i, k) { plot(x, y, '▒', if z < 4.0 { 170 } else { 133 }); }
+                    continue;
+                }
                 let at = (y * w + x) as usize;
                 if !solid(i, k) {
                     // a dark rim where it stands in front of another figure, to tell them apart

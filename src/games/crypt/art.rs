@@ -1115,6 +1115,52 @@ pub static POTION: Art = Art { tall: 0.26, col: 252, fill: None, tints: &[("%", 
 (%)
 "#, "%"] };
 
+pub static SCROLL: Art = Art { tall: 0.24, col: 230, fill: Some(223), tints: &[("~", 130), ("%", C_RED)], sizes: &[r#"
+ .-------------.
+(%)_____________)
+ |  ~~~~ ~~~~  |
+ |  ~~ ~~~~ ~  |
+(%)_____________)
+"#, r#"
+ .-------.
+(%)_~~~~_)
+(%)______)
+"#, "(%~~%)", "?"] };
+/// A sword that lies on the floor, point up on a stone.
+pub static BLADE: Art = Art { tall: 0.42, col: 252, fill: Some(250), tints: &[("+X=", C_GOLD), ("o", 178), ("~", 243)], sizes: &[r#"
+      /\
+      ||
+      ||
+      ||
+      ||
+  +===XX===+
+      XX
+      oo
+   ~~~~~~~~
+"#, r#"
+    ^
+    |
+    |
+ +==X==+
+    X
+  ~~~~~
+"#, "  |\n+=X=+\n ~~~", "+"] };
+pub static MAIL: Art = Art { tall: 0.42, col: 250, fill: Some(67), tints: &[("o", C_GOLD), ("~", 243)], sizes: &[r#"
+  .--.    .--.
+ /    \__/    \
+|  |        |  |
+|__|   oo   |__|
+   |        |
+   |   oo   |
+   |________|
+   ~~~~~~~~~~
+"#, r#"
+ .-.__.-.
+|_|    |_|
+  |    |
+  |____|
+"#, "[\\__/]\n |__|", "M"] };
+
 pub static ICE_BOLT: Art = Art { tall: 0.3, col: C_LIGHT_CYAN, fill: None, tints: &[("*", C_WHITE)], sizes: &["   /\\\n--<**>--\n   \\/", "-<*>-", "<*>", "*"] };
 pub static ICE_WALL: Art = Art { tall: 0.95, col: 117, fill: Some(74), tints: &[("*'", C_WHITE)], sizes: &[r#"
       /\      /\
@@ -1340,7 +1386,7 @@ mod tests {
     fn fit_picks_the_biggest_that_fits() {
         assert_eq!(SKELETON.fit(9.3).len(), 9);
         assert_eq!(SKELETON.fit(0.1).len(), 2, "never nothing");
-        for a in [&RAT, &SKELETON, &ARCHER, &GHOST, &TROLL, &MAGE, &DRAGON, &BAT[0], &BAT[1], &SLIME, &SPIDER, &MINOTAUR, &KNIGHT, &MIMIC, &NECROMANCER, &LICH, &ALTAR, &WRAITH, &SKELETON_UP, &TROLL_UP, &RAT_UP, &GHOST_UP, &SPIDER_UP, &MINOTAUR_UP, &KNIGHT_UP, &DRAGON_UP, &BONES, &WEB, &ARROW, &FIRE, &GOLD, &POTION, &HEART, &CRYSTAL, &RUBBLE, &SPIKES] {
+        for a in [&RAT, &SKELETON, &ARCHER, &GHOST, &TROLL, &MAGE, &DRAGON, &BAT[0], &BAT[1], &SLIME, &SPIDER, &MINOTAUR, &KNIGHT, &MIMIC, &NECROMANCER, &LICH, &ALTAR, &WRAITH, &SKELETON_UP, &TROLL_UP, &RAT_UP, &GHOST_UP, &SPIDER_UP, &MINOTAUR_UP, &KNIGHT_UP, &DRAGON_UP, &BONES, &WEB, &ARROW, &FIRE, &GOLD, &POTION, &HEART, &CRYSTAL, &RUBBLE, &SPIKES, &SCROLL, &BLADE, &MAIL] {
             assert!(a.sizes.windows(2).all(|p| p[0].trim().lines().count() >= p[1].trim().lines().count()), "sizes go down");
         }
     }

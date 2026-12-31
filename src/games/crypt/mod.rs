@@ -1,12 +1,14 @@
 //! Crypt: crawl a dungeon seen over your shoulder, drawn in text as a 3D corridor.
 //! Real-time: monsters move on their own clock. Find the stairs down on each floor.
 mod art;
+mod gear;
 mod magic;
 mod map;
 mod view;
 
 use crate::common::*;
 use art::*;
+use gear::{Gear, Scroll};
 use magic::{book, Rune, Spell, Zone};
 use map::{Cell, Map, Trap};
 use view::{draw_view, project, Dir, Eye, Glow, Scene, Ramp, Sprite, BRIGHT, COLD, PINK, WARM};
@@ -16,7 +18,7 @@ pub const INFO: Info = Info {
     name: "Crypt",
     logo,
     tagline: "crawl the crypt, slay what lurks, find the stairs down",
-    help: "arrows A D move  space sword  1-4 f cast  g spells  m map",
+    help: "arrows move  space hit  1-4 f cast  g spells  r pack  m map",
     make: |w, h, seed| Box::new(Crypt::new(w, h, seed)),
 };
 
@@ -197,7 +199,7 @@ struct Bolt { path: Vec<(i32, i32)>, t: u32 }
 struct Pop { x: i32, y: i32, text: String, col: u8, t: u32 }
 const POP_FRAMES: u32 = 24;
 
-enum Loot { Gold(u32), Potion, Elixir, Heart, Crystal, Rune(Rune) }
+enum Loot { Gold(u32), Potion, Elixir, Heart, Crystal, Rune(Rune), Scroll(Scroll), Gear(Gear) }
 struct Item { x: i32, y: i32, loot: Loot }
 
 /// Where an unseen attacker is.
@@ -249,6 +251,13 @@ pub struct Crypt {
     step_cd: u32,
     show_map: bool,
     show_book: bool,
+    show_pack: bool,
+    /// How many you have of each scroll, and your sword and armor.
+    scrolls: [u32; 8],
+    gear: [Gear; 2],
+    /// Frames left of seeing foes through walls, and of the bubble that nothing gets through.
+    sight: u32,
+    bubble: u32,
     /// Frames left of the view opening up after the stairs.
     fade: u32,
     hp: i32,
@@ -325,7 +334,7 @@ impl Crypt {
     fn new(_w: usize, _h: usize, seed: u64) -> Crypt {
         let mut rng = Rng::new(seed);
         let (map, pos) = map::generate(&mut rng);
-        let mut g = Crypt { map, pos, dir: Dir::N, turn: 0.0, glide: (0, (0, 0)), step_cd: 0, show_map: false, show_book: false, fade: 0, hp: MAX_HP, mp: MAX_MP, max_hp: MAX_HP, max_mp: MAX_MP, gold: 0, floor: 1, score: 0,
+        let mut g = Crypt { map, pos, dir: Dir::N, turn: 0.0, glide: (0, (0, 0)), step_cd: 0, show_map: false, show_book: false, show_pack: false, scrolls: [0; 8], gear: Gear::PLAIN, sight: 0, bubble: 0, fade: 0, hp: MAX_HP, mp: MAX_MP, max_hp: MAX_HP, max_mp: MAX_MP, gold: 0, floor: 1, score: 0,
             monsters: vec![], missiles: vec![], items: vec![], bones: vec![], known: vec![Rune::Fire, Rune::Frost], loaded: vec![], last: vec![Rune::Fire], ward: 0, ward_left: 0, cloak: 0, cloak_dmg: 0, mends: 0, cast_cd: 0, chill: 0, stuck: 0, slippery: 0, zones: vec![], paths: (vec![], (-1, -1)), door_paths: vec![], stay: 0, stairs: None, altar: None, power: [0; 4], won: false, show_end: false, end_in: 0, fx: vec![], dying: vec![], bolts: vec![], pops: vec![], blessed: 0, early: None, swing: 0, hurt: 0, slash: (0, None), warn: None,
             msg: (String::new(), 0), sfx: vec![], tick: 0, rng };
         g.populate();
@@ -365,7 +374,7 @@ impl Crypt {
     /// Monsters in squads, and loot, for this floor. Gives up on squares it can't find,
     /// except for the dragon, which gets one dug out if need be.
     fn populate(&mut self) {
-        let n = (3 + self.floor as usize * 2).min(14);
+        let n = (3 + self.floor as usize * 2).min(16);
         if self.floor >= DRAGON_FLOOR {
             let lord = if self.floor == LICH_FLOOR { Kind::Lich } else { Kind::Dragon };
             if let Some((x, y)) = self.free_spot(5).or_else(|| self.dragon_room(5)) {
@@ -428,6 +437,7 @@ impl Crypt {
         // and one door in three
         let doors: Vec<(i32, i32)> = (0..self.map.h).flat_map(|y| (0..self.map.w).map(move |x| (x, y))).filter(|p| self.map.get(p.0, p.1) == Cell::Door).collect();
         for p in doors { if self.rng.below(3) == 0 { self.rig(p); } }
+        self.strew();
     }
 
     fn rig(&mut self, p: (i32, i32)) { self.map.traps.push((p, [Trap::Spikes, Trap::Flames, Trap::Alarm][self.rng.below(3)])); }
@@ -598,6 +608,8 @@ impl Crypt {
     /// You take a blow. False if a ward soaked up all of it.
     fn hit_player(&mut self, dmg: i32, from: (i32, i32)) -> bool {
         if self.hp <= 0 || self.end_in > 0 { return false; }
+        if self.bubble > 0 { self.sfx.push(Sfx::Pump); return false; }
+        let dmg = self.armored(dmg);
         let soaked = dmg.min(self.ward);
         self.ward -= soaked;
         if soaked == dmg { self.sfx.push(Sfx::Pump); return false; }
@@ -821,7 +833,7 @@ impl Crypt {
         if self.stuck > 0 { self.stuck = self.stuck.saturating_sub(25).max(1); } // cuts at the web
         let f = self.dir.step();
         match self.monster_at(self.pos.0 + f.0, self.pos.1 + f.1) {
-            Some(i) => if !self.blocks(i) { self.hit_monster(i, SWORD_DMG, None) },
+            Some(i) => if !self.blocks(i) { self.hit_monster(i, self.sword_dmg(), None) },
             None => {
                 let p = (self.pos.0 + f.0, self.pos.1 + f.1);
                 if self.map.take_trap(p).is_some() {
@@ -1086,7 +1098,7 @@ impl Crypt {
     }
 
     fn pick_up(&mut self) {
-        while let Some(k) = self.items.iter().position(|it| (it.x, it.y) == self.pos) {
+        while let Some(k) = self.items.iter().position(|it| (it.x, it.y) == self.pos && !matches!(it.loot, Loot::Gear(_))) {
             match self.items.remove(k).loot {
                 Loot::Gold(n) => { self.gold += n; self.score += n; self.sfx.push(Sfx::Pop); self.say(&format!("+{} gold", n)); }
                 Loot::Rune(r) => {
@@ -1098,6 +1110,8 @@ impl Crypt {
                 Loot::Heart => { self.max_hp += 4; self.hp = self.max_hp; self.blessed = 40; self.sfx.push(Sfx::Rescue); self.say("a heart stone! +4 health for good"); }
                 Loot::Crystal => { self.max_mp += 3; self.mp = self.max_mp; self.blessed = 40; self.sfx.push(Sfx::Rescue); self.say("a mana crystal! +3 mana for good"); }
                 Loot::Potion => { self.hp = (self.hp + 8).min(self.max_hp); self.sfx.push(Sfx::Pump); self.say("a healing potion"); }
+                // gear never gets here: it stays on the floor until you swap
+                Loot::Gear(_) => {} Loot::Scroll(s) => { self.scrolls[s as usize] += 1; self.sfx.push(Sfx::Pump); self.say(&format!("a scroll of {}: r opens your pack", s.info().0)); }
             }
         }
     }
@@ -1136,20 +1150,20 @@ impl Crypt {
 
     fn sprites(&self) -> Vec<Sprite> {
         let mut v = vec![];
-        if let Some((x, y)) = self.altar { v.push(Sprite { x: x as f32, y: y as f32, art: &ALTAR, flash: None, lift: 0.0, mark: None, gone: 0.0 }); }
+        if let Some((x, y)) = self.altar { v.push(Sprite { x: x as f32, y: y as f32, art: &ALTAR, flash: None, lift: 0.0, mark: None, gone: 0.0, through: false }); }
         for (i, (p, d)) in self.map.torches.iter().enumerate() {
             let at = |p: i32, d: i32| p as f32 + 0.42 * d as f32;
-            v.push(Sprite { x: at(p.0, d.0), y: at(p.1, d.1), art: &TORCHES[(self.tick as usize / 5 + i) % 2], flash: None, lift: 0.42, mark: None, gone: 0.0 });
+            v.push(Sprite { x: at(p.0, d.0), y: at(p.1, d.1), art: &TORCHES[(self.tick as usize / 5 + i) % 2], flash: None, lift: 0.42, mark: None, gone: 0.0, through: false });
         }
         if let Some((x, y)) = self.stairs.filter(|&p| p != self.pos) {
             let bob = [0.5, 0.54, 0.58, 0.54][self.tick as usize / 6 % 4];
-            v.push(Sprite { x: x as f32, y: y as f32, art: &SIGN, flash: None, lift: bob, mark: None, gone: 0.0 });
+            v.push(Sprite { x: x as f32, y: y as f32, art: &SIGN, flash: None, lift: bob, mark: None, gone: 0.0, through: false });
         }
         let called = |b: (i32, i32)| self.tick % 8 < 4 && self.monsters.iter().any(|m| m.chant == Some(b));
-        for &(x, y) in &self.bones { v.push(Sprite { x: x as f32, y: y as f32, art: &BONES, flash: called((x, y)).then_some(C_GREEN), lift: 0.0, mark: None, gone: 0.0 }); }
+        for &(x, y) in &self.bones { v.push(Sprite { x: x as f32, y: y as f32, art: &BONES, flash: called((x, y)).then_some(C_GREEN), lift: 0.0, mark: None, gone: 0.0, through: false }); }
         for it in &self.items {
-            let art = match it.loot { Loot::Gold(_) => &GOLD, Loot::Potion => &POTION, Loot::Elixir => &ELIXIR, Loot::Heart => &HEART, Loot::Crystal => &CRYSTAL, Loot::Rune(_) => &RUNE_STONE };
-            v.push(Sprite { x: it.x as f32, y: it.y as f32, art, flash: None, lift: 0.0, mark: None, gone: 0.0 });
+            let art = match it.loot { Loot::Gold(_) => &GOLD, Loot::Potion => &POTION, Loot::Elixir => &ELIXIR, Loot::Heart => &HEART, Loot::Crystal => &CRYSTAL, Loot::Rune(_) => &RUNE_STONE, Loot::Scroll(_) => &SCROLL, Loot::Gear(g) => if g.armor { &MAIL } else { &BLADE } };
+            v.push(Sprite { x: it.x as f32, y: it.y as f32, art, flash: None, lift: 0.0, mark: None, gone: 0.0, through: false });
         }
         for m in &self.monsters {
             if m.kind == Kind::Ghost && m.frozen == 0 && self.tick % 16 < 3 { continue; } // ghosts flicker
@@ -1157,25 +1171,25 @@ impl Crypt {
                 else if m.raised && self.tick % 6 < 3 { Some(C_WHITE) } else { None };
             let mark = if m.raised { Some(("/!\\", C_RED)) } else if m.stumps > 0 { Some(("burn it!", if self.tick % 8 < 4 { C_ORANGE } else { C_YELLOW })) } else if m.inhale.is_some() { Some((match m.element { Rune::Frost => "~ ice ~", Rune::Storm => "~ storm ~", _ => "~ fire ~" }, m.element.look().2)) } else if m.dazed > 0 { Some(("* . *", C_YELLOW)) } else if m.kind == Kind::Knight && self.flanked(m) { Some(("open!", C_YELLOW)) } else if m.chant.is_some() { Some((if self.tick % 16 < 8 { "~ o ~" } else { "o ~ o" }, C_GREEN)) } else { None };
             let (x, y, lift) = self.stands(m);
-            v.push(Sprite { x, y, art: self.pose(m), flash, lift, mark, gone: 0.0 });
+            v.push(Sprite { x, y, art: self.pose(m), flash, lift, mark, gone: 0.0, through: self.sight > 0 });
         }
         for d in &self.dying {
             let gone = (1.0 - d.2 as f32 / if std::ptr::eq(d.0, &LICH) { END_FRAMES } else { DYING_FRAMES } as f32).max(0.0);
-            v.push(Sprite { x: d.1 .0, y: d.1 .1, art: d.0, flash: (gone < 0.25).then_some(C_WHITE), lift: d.1 .2 * (1.0 - gone), mark: None, gone });
+            v.push(Sprite { x: d.1 .0, y: d.1 .1, art: d.0, flash: (gone < 0.25).then_some(C_WHITE), lift: d.1 .2 * (1.0 - gone), mark: None, gone, through: false });
         }
         for (k, &((x, y), zone, ..)) in self.zones.iter().enumerate() {
             let two = (self.tick as usize / 4 + k) % 2;
             let art = match zone { Zone::Fire => &FLAMES[two], Zone::Steam => &STEAM[(self.tick as usize / 12 + k) % 2], Zone::Ice => &ICE_WALL };
-            v.push(Sprite { x: x as f32, y: y as f32, art, flash: None, lift: 0.0, mark: None, gone: 0.0 });
+            v.push(Sprite { x: x as f32, y: y as f32, art, flash: None, lift: 0.0, mark: None, gone: 0.0, through: false });
         }
         for f in &self.fx {
             let stage = ((FX_FRAMES - f.t) * 3 / FX_FRAMES).min(2) as usize;
-            v.push(Sprite { x: f.x as f32, y: f.y as f32, art: &BURSTS[f.rune as usize][stage], flash: None, lift: if stage == 0 && f.rune != Rune::Frost { 0.25 } else { 0.0 }, mark: None, gone: 0.0 });
+            v.push(Sprite { x: f.x as f32, y: f.y as f32, art: &BURSTS[f.rune as usize][stage], flash: None, lift: if stage == 0 && f.rune != Rune::Frost { 0.25 } else { 0.0 }, mark: None, gone: 0.0, through: false });
         }
         for ms in &self.missiles {
             let art = match ms.rune { None if ms.web => &WEB, None => &ARROW, Some(Rune::Frost) => &ICE_BOLT, Some(Rune::Spirit) => &BURSTS[3][0], Some(_) => &FIRE };
             let (x, y) = ms.at();
-            v.push(Sprite { x, y, art, flash: None, lift: 0.35, mark: None, gone: 0.0 });
+            v.push(Sprite { x, y, art, flash: None, lift: 0.35, mark: None, gone: 0.0, through: false });
         }
         v
     }
@@ -1226,7 +1240,7 @@ impl Crypt {
 
     fn arrive(&mut self) {
         self.pick_up();
-        if self.msg.1 < 90 { self.at_altar(); } // not over what you just picked up
+        if self.msg.1 < 90 { self.at_altar(); self.at_gear(); } // not over what you just picked up
         if self.map.get(self.pos.0, self.pos.1) == Cell::Stairs { self.say("stairs down here: press >"); }
         self.spring(self.pos);
         self.look();
@@ -1282,7 +1296,8 @@ impl Crypt {
                 }
             }
         }
-        if self.ward > 0 && front {
+        if (self.ward > 0 || self.bubble > 60 || self.bubble % 8 > 3) && front {
+            let col = if self.bubble > 0 { C_LIGHT_CYAN } else { C_PINK };
             // a shell that thins out as it soaks up blows
             let (cx, ry) = (x0 as f32 + wide as f32 / 2.0 - 0.5, (bot - top) as f32 + 2.0);
             let rx = wide as f32 / 2.0 + 3.0;
@@ -1290,12 +1305,12 @@ impl Crypt {
                 let k = (bot - y) as f32 / ry;
                 let dx = rx * (1.0 - k * k).max(0.0).sqrt();
                 for (x, ch) in [(cx - dx, if k > 0.7 { "/" } else { "(" }), (cx + dx, if k > 0.7 { "\\" } else { ")" })] {
-                    if self.ward < 5 && (y + self.tick as i32 / 4) % 2 == 0 { continue; }
-                    scr.put(x.round() as i32, y, ch, if (y as u64 + self.tick / 2) % 7 == 0 { C_WHITE } else { C_PINK });
+                    if self.bubble == 0 && self.ward < 5 && (y + self.tick as i32 / 4) % 2 == 0 { continue; }
+                    scr.put(x.round() as i32, y, ch, if (y as u64 + self.tick / 2) % 7 == 0 { C_WHITE } else { col });
                 }
             }
             let n = (rx * 0.6) as i32;
-            for x in -n..=n { scr.put((cx + x as f32).round() as i32, top - 3, if x.abs() == n { "." } else { "-" }, C_PINK); }
+            for x in -n..=n { scr.put((cx + x as f32).round() as i32, top - 3, if x.abs() == n { "." } else { "-" }, col); }
         }
         if self.blessed > 0 && front {
             for i in 0..14 {
@@ -1370,16 +1385,17 @@ impl Crypt {
         let seen = |x: i32, y: i32| self.map.seen[(y * self.map.w + x) as usize];
         let mut mark = |x: i32, y: i32, s: &str, col: u8| { let sy = oy + y; if seen(x, y) && sy >= 1 && sy <= scr.h as i32 - 2 { scr.put(ox + x * 2, sy, s, col); } };
         for it in &self.items {
-            let (s, col) = match it.loot { Loot::Gold(_) => ("$", C_GOLD), Loot::Potion => ("!", C_MAGENTA), Loot::Elixir => ("!", C_BLUE), Loot::Heart => ("V", C_RED), Loot::Crystal => ("V", C_CYAN), Loot::Rune(_) => ("&", C_PINK) };
+            let (s, col) = match it.loot { Loot::Gold(_) => ("$", C_GOLD), Loot::Potion => ("!", C_MAGENTA), Loot::Elixir => ("!", C_BLUE), Loot::Heart => ("V", C_RED), Loot::Crystal => ("V", C_CYAN), Loot::Rune(_) => ("&", C_PINK), Loot::Scroll(_) => ("?", C_WHITE), Loot::Gear(g) => (")", g.col()) };
             mark(it.x, it.y, s, col);
         }
         for &(x, y) in &self.map.opened { mark(x, y, "' ", C_ORANGE); }
         if let Some((x, y)) = self.altar { mark(x, y, "A", C_PINK); }
         for m in self.monsters.iter().filter(|m| m.hiding) { mark(m.x, m.y, "$", C_GOLD); }
         for (p, d) in &self.map.torches { mark(p.0 + d.0, p.1 + d.1, "**", C_ORANGE); }
+        for m in self.monsters.iter().filter(|_| self.sight > 0) { scr.put(ox + m.x * 2, (oy + m.y).clamp(1, scr.h as i32 - 2), "M", C_RED); }
         let (you, facing) = match self.dir { Dir::N => ("^", "north"), Dir::E => (">", "east"), Dir::S => ("V", "south"), Dir::W => ("<", "west") };
         scr.put(ox + self.pos.0 * 2, oy + self.pos.1, you, C_YELLOW);
-        scr.put_center(scr.h as i32 - 1, &format!("{you} you, {facing}  $!V& loot  A altar  = stairs  m back"), C_CYAN);
+        scr.put_center(scr.h as i32 - 1, &format!("{you} you, {facing}  $!V&?) loot  A altar  = stairs  m back"), C_CYAN);
     }
 }
 
@@ -1397,6 +1413,7 @@ impl Game for Crypt {
             if matches!(k, Key::Char(b'g' | b'G')) { self.show_book = false; }
             return;
         }
+        if self.show_pack { self.pack_key(k); return; }
         let walk = matches!(k, Key::Up | Key::Down | Key::Char(b'A' | b'D'));
         let turn = matches!(k, Key::Left | Key::Right);
         if (walk && self.step_cd > 0) || (turn && self.turn.abs() > 0.15) { self.early = Some(k); return; }
@@ -1409,6 +1426,7 @@ impl Game for Crypt {
             Key::Right => self.turn_to(true),
             Key::Char(b'm') => self.show_map = true,
             Key::Char(b'g' | b'G') => self.show_book = true,
+            Key::Char(b'r' | b'R') => self.show_pack = true,
             Key::Char(b' ') => self.sword(),
             Key::Char(b'c' | b'C') => self.use_door(),
             Key::Char(c @ b'1'..=b'4') => {
@@ -1421,6 +1439,7 @@ impl Game for Crypt {
                 if self.end_in > 0 { return; } // let the lich fall first
                 if self.monsters.iter().any(|m| m.kind == Kind::Lich) { self.say("sealed! the lich must fall first"); } else { self.descend(); }
             }
+            Key::Char(b'>' | b'\r') if self.swap_gear() => {}
             Key::Char(b'>' | b'\r') if self.altar == Some(self.pos) => self.offer(),
             _ => {}
         }
@@ -1428,7 +1447,7 @@ impl Game for Crypt {
 
     fn update(&mut self, sfx: &mut Vec<Sfx>) {
         sfx.append(&mut self.sfx); // sounds from key presses
-        if self.show_map || self.show_book || self.show_end || self.hp <= 0 { return; } // the world stops while you read
+        if self.show_map || self.show_book || self.show_pack || self.show_end || self.hp <= 0 { return; } // the world stops while you read
         self.tick += 1;
         self.step_cd = self.step_cd.saturating_sub(1);
         self.swing = self.swing.saturating_sub(1);
@@ -1443,6 +1462,7 @@ impl Game for Crypt {
         self.cloak = self.cloak.saturating_sub(1);
         self.cast_cd = self.cast_cd.saturating_sub(1);
         self.chill = self.chill.saturating_sub(1);
+        (self.sight, self.bubble) = (self.sight.saturating_sub(1), self.bubble.saturating_sub(1));
         if self.stuck == 1 { self.slippery = 90; }
         (self.stuck, self.slippery) = (self.stuck.saturating_sub(1), self.slippery.saturating_sub(1));
         self.ward_left = self.ward_left.saturating_sub(1);
@@ -1548,6 +1568,7 @@ impl Game for Crypt {
         }
         self.draw_aura(scr, x0, top, art[0].len() as i32, true);
         // the sword: held low and pointing ahead, or sweeping across the square in front
+        let steel = self.gear[0].col();
         let (sx, sy) = (x0 + art[0].len() as i32 + 1, h - 3);
         let swung = (SWORD_CD - self.swing) as usize; // frames into the swing
         let long = 2.0 + h as f32 / 12.0;
@@ -1574,7 +1595,7 @@ impl Game for Crypt {
             let ch = if deg < 20.0 || deg > 160.0 { "=" } else if deg < 75.0 { "/" } else if deg < 105.0 { "|" } else { "\\" };
             for k in 1..=(long * 2.0) as i32 {
                 let p = tip(hand, k as f32 / 2.0);
-                scr.put(p.0 as i32, p.1 as i32, ch, C_WHITE);
+                scr.put(p.0 as i32, p.1 as i32, ch, steel);
             }
             // the arm, from the shoulder to the hilt
             let (ax, ay) = ((x0 + art[0].len() as i32 - 2) as f32, (h - 3) as f32);
@@ -1584,7 +1605,7 @@ impl Game for Crypt {
             }
             scr.put(hand.0 as i32 - 1, hand.1 as i32, "+X+", C_GOLD);
         } else {
-            for k in 1..=long as i32 { scr.put(sx + k, sy - k, "/", C_WHITE); }
+            for k in 1..=long as i32 { scr.put(sx + k, sy - k, "/", steel); }
             scr.put(sx - 1, sy, "\\X", C_GOLD);
             scr.put(sx - 2, sy + 1, "o", C_GOLD);
         }
@@ -1611,6 +1632,8 @@ impl Game for Crypt {
         scr.invert = self.hurt > 0;
         if self.show_map { self.draw_map(scr); }
         if self.show_book { self.draw_book(scr); }
+        if self.show_pack { self.draw_pack(scr); }
+        let page = self.show_map || self.show_book || self.show_pack;
         if self.show_end { self.draw_end(scr); return; }
         // health and mana: bars if there is room, then numbers
         let cells = if w >= 100 { 12 } else if w >= 80 { 5 } else { 0 };
@@ -1628,7 +1651,7 @@ impl Game for Crypt {
         scr.put(x, 0, &if w >= 80 { format!("${}  FLOOR {}{}", self.gold, self.floor, if self.won { "" } else { "/10" }) } else { format!("${} F{}", self.gold, self.floor) }, C_GOLD);
         let right = if w >= 80 { format!("SCORE {:06}  HI {:06}", self.score, hi) } else { format!("{:06} HI {:06}", self.score, hi) };
         scr.put(w - right.len() as i32, 0, &right, C_TEXT);
-        if let Some(m) = self.monsters.iter().find(|m| matches!(m.kind, Kind::Dragon | Kind::Lich) && (m.x - self.pos.0).abs() + (m.y - self.pos.1).abs() <= 7).filter(|_| !self.show_map && !self.show_book) {
+        if let Some(m) = self.monsters.iter().find(|m| matches!(m.kind, Kind::Dragon | Kind::Lich) && (m.x - self.pos.0).abs() + (m.y - self.pos.1).abs() <= 7).filter(|_| !page) {
             // the dragon's health, across the top
             let col = if m.kind == Kind::Lich || m.element == Rune::Fire { C_RED } else { m.element.look().2 };
             let n = w / 3;
@@ -1639,13 +1662,18 @@ impl Game for Crypt {
         }
         if self.ward > 0 { scr.put(1, 1, &format!("ward {}", self.ward), C_PINK); }
         if self.cloak > 0 { scr.put(9, 1, "flame cloak", C_ORANGE); }
-        if !self.show_map && !self.show_book {
+        let secs = |name: &str, t: u32| if t > 0 { format!(" {name} {}s", t.div_ceil(30)) } else { String::new() };
+        let magic = secs("sight", self.sight) + &secs("bubble", self.bubble);
+        scr.put(w - 1 - magic.len() as i32, 1, &magic, C_LIGHT_CYAN);
+        if !page {
             // the runes, with the loaded ones lit, and what a cast will do
             for (i, r) in Rune::ALL.into_iter().enumerate() {
                 let (_, sign, col) = r.look();
                 let (known, on) = (self.known.contains(&r), self.loaded.contains(&r));
                 scr.put(1 + 4 * i as i32, h - 1, &format!("{}{}{}", i + 1, if known { sign } else { '.' }, ["", "²", "³", "⁴"][self.power[i] as usize]), if on { C_WHITE } else if known { col } else { C_DIM });
             }
+            let n: u32 = self.scrolls.iter().sum();
+            if n > 0 { scr.put(18, h - 1, &format!("r ?{n}"), C_TEXT); }
             let runes: String = self.ready().iter().map(|r| r.look().1).collect();
             let (name, cost, _) = Spell::of(self.ready()).info();
             let s = format!("{runes} {name} {cost}mp");
@@ -1655,7 +1683,7 @@ impl Game for Crypt {
             }
             scr.put(w - 1 - s.len() as i32, h - 1, &s, if self.mp < cost || self.cast_cd > 0 { C_DIM } else { self.ready()[0].look().2 });
         }
-        if self.msg.1 > 0 && !self.show_map && !self.show_book { scr.put_center(2, &format!(" {} ", self.msg.0), C_YELLOW); }
+        if self.msg.1 > 0 && !page { scr.put_center(2, &format!(" {} ", self.msg.0), C_YELLOW); }
         if let Some(s) = behind { scr.put_center(h - 1, &s, col); }
     }
     fn resize(&mut self, _w: usize, _h: usize) {}
@@ -1704,7 +1732,7 @@ mod tests {
         g
     }
 
-    fn put(g: &mut Crypt, kind: Kind, x: i32, y: i32) {
+    pub fn put(g: &mut Crypt, kind: Kind, x: i32, y: i32) {
         g.monsters.push(Monster::new(kind, x, y, 1));
         g.monsters.last_mut().unwrap().cd = 1; // acts on the next update
     }
@@ -2412,6 +2440,7 @@ mod tests {
         if g.hp * 2 < g.max_hp && g.known.contains(&Rune::Spirit) && g.mends < 2 && g.mp >= 6 && g.cast_cd == 0 {
             return Some(if g.loaded == [Rune::Spirit, Rune::Spirit] { Key::Char(b'f') } else { rune(Rune::Spirit) });
         }
+        if g.scrolls[6] > 0 && g.bubble == 0 && g.hp * 3 < g.max_hp && !near.is_empty() { return Some(Key::Char(if g.show_pack { b'7' } else { b'r' })); }
         if let Some(m) = near.iter().find(|m| (m.x, m.y) == next(g.dir)) {
             let weak = m.kind.takes(None) < 1.0 || m.kind == Kind::Knight || (m.kind == Kind::Hydra && m.burn == 0);
             if weak && g.mp >= 3 && g.cast_cd == 0 { return Some(if g.loaded == [Rune::Fire] { Key::Char(b'f') } else { rune(Rune::Fire) }); }
@@ -2428,11 +2457,17 @@ mod tests {
         }
         // rests a while when hurt or dry; then loot, altar, stairs
         if g.mp < 6 && g.stay < HUNT_AFTER { return None; }
+        // scrolls: a bubble or a way out in need, the rest at once
+        let has = |s: Scroll| g.scrolls[s as usize] > 0;
+        let read = if has(Scroll::Cleansing) && g.gear.iter().any(|q| q.cursed) { Some(Scroll::Cleansing) }
+            else { [Scroll::Sharpness, Scroll::Mail].into_iter().find(|&s| has(s) && g.gear[s as usize - 2].plus < 3) };
+        if let Some(s) = read { return Some(Key::Char(if g.show_pack { b'1' + s as u8 } else { b'r' })); }
         if g.altar == Some(g.pos) && g.gold >= g.price() && g.power[g.offered() as usize] < 3 { return Some(Key::Char(b'>')); }
         let lich = g.monsters.iter().find(|m| m.kind == Kind::Lich).map(|m| (m.x, m.y));
         let from = g.map.steps_to(g.pos, true);
         let steps = |p: &(i32, i32)| from[(p.1 * g.map.w + p.0) as usize];
-        let want = g.items.iter().map(|it| (it.x, it.y)).chain(g.altar.filter(|_| g.gold >= g.price() && g.power[0] < 3)).min_by_key(steps);
+        let takes = |it: &&Item| match it.loot { Loot::Gear(q) => !q.known && !g.gear[q.armor as usize].cursed, _ => true };
+        let want = g.items.iter().filter(takes).map(|it| (it.x, it.y)).chain(g.altar.filter(|_| g.gold >= g.price() && g.power[0] < 3)).min_by_key(steps);
         let to = want.filter(|_| g.stay < HUNT_AFTER * 2).or(lich).or(g.stairs)?;
         if to == g.pos { return Some(Key::Char(b'>')); }
         let back = g.map.steps_to(to, true);
@@ -2485,7 +2520,7 @@ mod tests {
         }
     }
 
-    const HALL: [&str; 9] = ["###########", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "###########"];
+    pub const HALL: [&str; 9] = ["###########", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "###########"];
 
     fn scenes() -> Vec<(String, Crypt)> {
         let mut v = vec![];
@@ -2608,6 +2643,24 @@ mod tests {
             g.map.traps.push(((if n == 2 { 3 } else { 5 }, if n == 3 { 6 } else { 5 }), Trap::Spikes));
             if n == 3 { g.key(Key::Up); for _ in 0..5 { g.update(&mut vec![]); } }
             v.push((format!("trap{n}"), g));
+        }
+        // scrolls and gear on the floor; the pack; foes seen through walls, on the map too; the bubble
+        for n in 0..5 {
+            let mut g = on(&["###########", "#.........#", "#.........#", "###########", "#.........#", "#.........#", "#.........#", "#.........#", "###########"], 5, 7);
+            let known = |armor, plus: i32| Gear { armor, plus, cursed: plus < 0, known: true };
+            match n {
+                0 => for (x, y, loot) in [(4, 5, Loot::Gear(known(false, 1))), (5, 5, Loot::Scroll(Scroll::Truth)), (6, 5, Loot::Gear(known(true, 1))), (4, 4, Loot::Scroll(Scroll::Truth)), (6, 4, Loot::Gear(known(false, 1)))] { g.items.push(Item { x, y, loot }); },
+                1 => (g.show_pack, g.scrolls, g.gear) = (true, [1, 0, 2, 0, 1, 0, 3, 1], [known(false, 2), known(true, -1)]),
+                2 | 3 => {
+                    (g.sight, g.show_map) = (700, n == 3);
+                    put(&mut g, Kind::Troll, 4, 2);
+                    put(&mut g, Kind::Skeleton, 6, 2);
+                    put(&mut g, Kind::Rat, 7, 5);
+                }
+                _ => { (g.bubble, g.scrolls[0], g.gear[0].plus) = (140, 2, 1); put(&mut g, Kind::Troll, 5, 6); }
+            }
+            g.look();
+            v.push((format!("scroll{n}"), g));
         }
         // a secret door ahead, one on your left, and the first one as it falls
         for (n, (x, y), dir) in [(0, (5, 1), Dir::N), (1, (5, 2), Dir::N), (2, (1, 4), Dir::N), (3, (5, 1), Dir::N), (4, (5, 1), Dir::N)] {
