@@ -13,6 +13,10 @@ pub struct Secret {
     pub doors: Vec<(i32, i32)>,
 }
 
+/// What a loose stone in the floor, or a rigged door, sets off.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Trap { Spikes, Flames, Alarm }
+
 pub struct Map {
     pub w: i32,
     pub h: i32,
@@ -22,6 +26,8 @@ pub struct Map {
     /// Wall torches: the open square and the side of it the torch hangs on.
     pub torches: Vec<((i32, i32), (i32, i32))>,
     pub secrets: Vec<Secret>,
+    /// On floor squares and shut doors.
+    pub traps: Vec<((i32, i32), Trap)>,
     /// Doors that stand open: floor for now, with the door back against the wall.
     pub opened: Vec<(i32, i32)>,
     /// Torchlight on each square, 0..1.
@@ -32,7 +38,7 @@ pub struct Map {
 const REACH: f32 = 5.0;
 
 impl Map {
-    pub fn new(w: i32, h: i32) -> Map { Map { w, h, cells: vec![Cell::Wall; (w * h) as usize], seen: vec![false; (w * h) as usize], torches: vec![], secrets: vec![], opened: vec![], light: vec![0.0; (w * h) as usize] } }
+    pub fn new(w: i32, h: i32) -> Map { Map { w, h, cells: vec![Cell::Wall; (w * h) as usize], seen: vec![false; (w * h) as usize], torches: vec![], secrets: vec![], traps: vec![], opened: vec![], light: vec![0.0; (w * h) as usize] } }
     pub fn inside(&self, x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < self.w && y < self.h }
     /// Outside the map is wall.
     pub fn get(&self, x: i32, y: i32) -> Cell { if self.inside(x, y) { self.cells[(y * self.w + x) as usize] } else { Cell::Wall } }
@@ -72,6 +78,11 @@ impl Map {
             self.set(p.0, p.1, Cell::Door);
             spots.retain(|q| (q.0 - p.0).abs() + (q.1 - p.1).abs() > 3);
         }
+    }
+
+    /// Takes away the trap at p, if there is one.
+    pub fn take_trap(&mut self, p: (i32, i32)) -> Option<Trap> {
+        Some(self.traps.swap_remove(self.traps.iter().position(|t| t.0 == p)?).1)
     }
 
     /// Is this wall square a secret door?

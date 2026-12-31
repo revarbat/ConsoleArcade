@@ -147,3 +147,7 @@ known small map draws the expected wall characters.
   stops nothing. By the user's rules, nothing strikes you through a shut door, only human-shaped
   monsters open one (when you are within 5 steps or they hunt you), and ghosts and wraiths drift
   through without opening it.
+- Traps: 2 to 5 on a floor, more as you go down: spikes, flames, or an alarm that sets what is near
+  on your trail. The only sign is a slab a shade too dark with chipped corners, seen from about 2
+  steps. A trap goes off once, under you only; a sword blow from a step away breaks it.
+  One door in three is rigged the same way: its ring is dull iron, not gold.

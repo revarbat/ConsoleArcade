@@ -8,7 +8,7 @@ mod view;
 use crate::common::*;
 use art::*;
 use magic::{book, Rune, Spell, Zone};
-use map::{Cell, Map};
+use map::{Cell, Map, Trap};
 use view::{draw_view, project, Dir, Eye, Glow, Scene, Ramp, Sprite, BRIGHT, COLD, PINK, WARM};
 
 pub const INFO: Info = Info {
@@ -395,7 +395,17 @@ impl Crypt {
                 self.gather(guard, (x, y)); // under guard
             }
         }
+        for _ in 0..(2 + self.floor / 3).min(5) {
+            let Some(p) = self.free_spot(3) else { break };
+            if self.altar == Some(p) || self.map.traps.iter().any(|t| t.0 == p) { continue; }
+            self.rig(p);
+        }
+        // and one door in three
+        let doors: Vec<(i32, i32)> = (0..self.map.h).flat_map(|y| (0..self.map.w).map(move |x| (x, y))).filter(|p| self.map.get(p.0, p.1) == Cell::Door).collect();
+        for p in doors { if self.rng.below(3) == 0 { self.rig(p); } }
     }
+
+    fn rig(&mut self, p: (i32, i32)) { self.map.traps.push((p, [Trap::Spikes, Trap::Flames, Trap::Alarm][self.rng.below(3)])); }
 
     /// A random floor square with nothing on it, at least `far` steps from you, if one turns up.
     fn free_spot(&mut self, far: i32) -> Option<(i32, i32)> {
@@ -529,6 +539,7 @@ impl Crypt {
 
     /// Where a square is, if it is beside or behind you (None = in front).
     fn side_of(&self, p: (i32, i32)) -> Option<Side> {
+        if p == self.pos { return None; } // from under your feet
         let (f, r) = (self.dir.step(), self.dir.right().step());
         let rel = (p.0 - self.pos.0, p.1 - self.pos.1);
         let (d, lat) = (rel.0 * f.0 + rel.1 * f.1, rel.0 * r.0 + rel.1 * r.1);
@@ -717,7 +728,7 @@ impl Crypt {
         };
         let door = |d: &(i32, i32)| opens && !shy && self.map.get(x + d.0, y + d.1) == Cell::Door;
         if let Some(&(sx, sy)) = steps.iter().find(|d| self.can_enter(kind, x + d.0, y + d.1) || door(d)) {
-            if !kind.phases() && self.open_door((x + sx, y + sy)) { self.say("a door creaks open"); return; }
+            if !kind.phases() && self.open_door((x + sx, y + sy)) { self.map.take_trap((x + sx, y + sy)); self.say("a door creaks open"); return; }
             let m = &mut self.monsters[i];
             (m.x, m.y, m.glide) = (x + sx, y + sy, (MOVE_FRAMES, MOVE_FRAMES, (sx, sy)));
         }
@@ -732,7 +743,35 @@ impl Crypt {
             Some(i) => if !self.blocks(i) { self.hit_monster(i, SWORD_DMG, None) },
             None => {
                 let p = (self.pos.0 + f.0, self.pos.1 + f.1);
-                if self.map.open(p.0, p.1) { self.sfx.push(Sfx::Thrust); } else if !self.open_door(p) && !self.break_door(p) { self.sfx.push(Sfx::Hit); }
+                if self.map.take_trap(p).is_some() {
+                    self.sfx.push(Sfx::Pop);
+                    self.say("you break a trap");
+                } else if self.map.open(p.0, p.1) { self.sfx.push(Sfx::Thrust); } else if !self.open_door(p) && !self.break_door(p) { self.sfx.push(Sfx::Hit); }
+            }
+        }
+    }
+
+    /// You stepped on the loose stone at `at`, or opened the rigged door there: it goes off at you.
+    /// Monsters know where the traps are, and don't set them off.
+    fn spring(&mut self, at: (i32, i32)) {
+        let Some(trap) = self.map.take_trap(at) else { return };
+        let (p, door) = (self.pos, at != self.pos);
+        match trap {
+            Trap::Spikes => {
+                self.dying.push((&SPIKES, (p.0 as f32, p.1 as f32, 0.0), DYING_FRAMES));
+                self.hit_player(2 + self.floor as i32 / 4, p);
+                self.say(if door { "spikes! never trust a dull door ring" } else { "spikes! look out for loose stones" });
+            }
+            Trap::Flames => {
+                self.zones.push((p, Zone::Fire, 90, 2));
+                self.hit_player(2, p);
+                self.say("a fire trap! get off it");
+            }
+            Trap::Alarm => {
+                self.find_paths();
+                for m in &mut self.monsters { if !m.hiding && self.door_paths[(m.y * self.map.w + m.x) as usize] <= 15 { m.hunts = true; } }
+                self.sfx.push(Sfx::Grab);
+                self.say("an alarm! they know where you are");
             }
         }
     }
@@ -757,7 +796,7 @@ impl Crypt {
         let next = |d: Dir| (self.pos.0 + d.step().0, self.pos.1 + d.step().1);
         let (r, l) = (self.dir.right(), self.dir.left());
         let round = [next(self.dir), next(r.right()), next(r), next(l)];
-        if self.open_door(round[0]) { return; }
+        if self.open_door(round[0]) { self.spring(round[0]); return; }
         let Some(p) = round.into_iter().find(|p| self.map.opened.contains(p)) else { self.say("no door next to you"); return };
         if self.monster_at(p.0, p.1).is_some() || self.zone_at(p, Zone::Ice) { self.say("something is in the doorway"); return; }
         self.map.shut_door(p);
@@ -1057,7 +1096,7 @@ impl Crypt {
     fn walk(&mut self, d: (i32, i32)) {
         if self.stuck > 0 { return; }
         let to = (self.pos.0 + d.0, self.pos.1 + d.1);
-        if self.open_door(to) { self.step_cd = STEP_FRAMES; self.say("c shuts the door again"); return; } // a held key does not rush you through
+        if self.open_door(to) { self.step_cd = STEP_FRAMES; self.say("c shuts the door again"); self.spring(to); return; } // a held key does not rush you through
         if !self.map.open(to.0, to.1) || self.monster_at(to.0, to.1).is_some() || self.zone_at(to, Zone::Ice) { return; }
         self.pos = to;
         self.glide = (STEP_FRAMES, d);
@@ -1101,6 +1140,7 @@ impl Crypt {
         self.pick_up();
         if self.msg.1 < 90 { self.at_altar(); } // not over what you just picked up
         if self.map.get(self.pos.0, self.pos.1) == Cell::Stairs { self.say("stairs down here: press >"); }
+        self.spring(self.pos);
         self.look();
     }
 
@@ -1547,6 +1587,13 @@ pub fn screenshot() -> Box<dyn Game> {
 mod tests {
     use super::*;
 
+    /// Small seeds all start with the same few rolls: go past those.
+    fn dice(seed: u64) -> Rng {
+        let mut rng = Rng::new(seed);
+        for _ in 0..9 { rng.next(); }
+        rng
+    }
+
     /// A game on a hand-drawn map: # wall, . floor, > stairs, + door. Starts at (x, y) facing north.
     pub fn on(rows: &[&str], x: i32, y: i32) -> Crypt {
         let mut g = Crypt::new(60, 20, 1);
@@ -1559,6 +1606,8 @@ mod tests {
         (g.pos, g.dir) = ((x, y), Dir::N);
         (g.monsters, g.missiles, g.items) = (vec![], vec![], vec![]);
         g.stairs = None;
+        g.altar = None;
+        g.rng = dice(1); // the same ones, whatever it took to make the random floor
         g.msg.1 = 0;
         g
     }
@@ -1576,9 +1625,16 @@ mod tests {
             let dragons = g.monsters.iter().filter(|m| m.kind == Kind::Dragon).count();
             assert_eq!(dragons, if floor >= DRAGON_FLOOR { 1 } else { 0 }, "floor {floor}");
         }
-        let mut g = on(&["###", "#.#", "#.#", "#.#", "#.#", "###"], 1, 4);
-        put(&mut g, Kind::Dragon, 1, 1);
-        for _ in 0..200 { g.update(&mut vec![]); if !g.missiles.is_empty() { break; } }
+        // it may also walk up to you and bite, so give it a few tries
+        let tries: Vec<Crypt> = (1..=40).filter_map(|seed| {
+            let mut g = on(&["###", "#.#", "#.#", "#.#", "#.#", "###"], 1, 4);
+            g.rng = dice(seed);
+            put(&mut g, Kind::Dragon, 1, 1);
+            for _ in 0..200 { g.update(&mut vec![]); if !g.missiles.is_empty() { break; } }
+            (!g.missiles.is_empty()).then_some(g)
+        }).collect();
+        assert!(tries.len() > 15, "it breathes about 3 times in 4: {} of 40", tries.len());
+        let mut g = tries.into_iter().next().unwrap();
         assert_eq!(g.missiles.iter().filter(|m| m.rune.is_some() && !m.mine).count(), BREATH as usize, "one breath, down the corridor");
         let hp = g.hp;
         for _ in 0..20 { g.update(&mut vec![]); }
@@ -1692,6 +1748,76 @@ mod tests {
             for _ in 0..200 { g.update(&mut vec![]); }
             assert!(g.hp < 20 && !g.map.open(1, 2), "{kind:?} came through, and the door is still shut");
         }
+    }
+
+    #[test]
+    fn traps_go_off_once_and_the_sword_breaks_them() {
+        let hall = |trap| {
+            let mut g = on(&["###", "#.#", "#.#", "#.#", "#.#", "#.#", "###"], 1, 5);
+            g.map.traps.push(((1, 4), trap));
+            g
+        };
+        let mut g = hall(Trap::Spikes);
+        g.key(Key::Up);
+        assert!(g.hp == 18 && g.map.traps.is_empty() && g.warn.is_none());
+        let mut g = hall(Trap::Flames);
+        g.key(Key::Up);
+        assert!(g.hp == 18 && g.zone_at((1, 4), Zone::Fire));
+        for _ in 0..45 { g.update(&mut vec![]); }
+        assert!(g.hp < 18, "it burns on while you stand there");
+        let mut g = hall(Trap::Alarm);
+        put(&mut g, Kind::Rat, 1, 1);
+        g.key(Key::Up);
+        assert!(g.hp == 20 && g.monsters[0].hunts);
+        let mut g = hall(Trap::Spikes);
+        g.key(Key::Char(b' '));
+        g.key(Key::Up);
+        assert!(g.pos == (1, 4) && g.hp == 20, "broken from a step away");
+    }
+
+    #[test]
+    fn a_rigged_door_goes_off_when_you_open_it() {
+        let hall = |trap| {
+            let mut g = on(&["###", "#.#", "#+#", "#.#", "#.#", "###"], 1, 3);
+            g.map.traps.push(((1, 2), trap));
+            g
+        };
+        for key in [Key::Up, Key::Char(b'c')] {
+            let mut g = hall(Trap::Spikes);
+            g.key(key);
+            assert!(g.hp == 18 && g.map.open(1, 2) && g.map.traps.is_empty());
+        }
+        let mut g = hall(Trap::Flames);
+        g.key(Key::Up);
+        assert!(g.zone_at(g.pos, Zone::Fire));
+        // the first blow breaks the trap, the second opens the door
+        let mut g = hall(Trap::Spikes);
+        g.key(Key::Char(b' '));
+        assert!(!g.map.open(1, 2) && g.map.traps.is_empty());
+        for _ in 0..=SWORD_CD { g.update(&mut vec![]); }
+        g.key(Key::Char(b' '));
+        assert!(g.map.open(1, 2) && g.hp == 20);
+        // one with hands opens it safely
+        let mut g = hall(Trap::Spikes);
+        g.pos = (1, 4);
+        put(&mut g, Kind::Skeleton, 1, 1);
+        for _ in 0..60 { g.update(&mut vec![]); if g.map.open(1, 2) { break; } }
+        assert!(g.map.open(1, 2) && g.map.traps.is_empty() && g.hp == 20);
+    }
+
+    #[test]
+    fn traps_lie_on_bare_floor() {
+        let (mut n, mut doors) = (0, 0);
+        for seed in 1..40 {
+            let mut g = Crypt::new(60, 20, seed);
+            for _ in 0..4 {
+                g.descend();
+                n += g.map.traps.len();
+                doors += g.map.traps.iter().filter(|t| g.map.get(t.0 .0, t.0 .1) == Cell::Door).count();
+                for (p, _) in &g.map.traps { assert!(matches!(g.map.get(p.0, p.1), Cell::Floor | Cell::Door) && *p != g.pos && g.altar != Some(*p) && !g.items.iter().any(|it| (it.x, it.y) == *p)); }
+            }
+        }
+        assert!(n > 39 * 4 && doors > 39, "{n} traps, {doors} on doors");
     }
 
     #[test]
@@ -2256,8 +2382,16 @@ mod tests {
             put(&mut g, Kind::Troll, 6, 1);
             g.monsters[0].cd = 999;
             if n == 3 || n == 4 { g.map.open_door((5, 3)); }
-            if n == 5 { put(&mut g, Kind::Wraith, 5, 3); }
+            if n == 5 { g.map.traps.push(((5, 3), Trap::Spikes)); }
             v.push((format!("door{n}"), g));
+        }
+        // traps: one and two steps ahead, in a corridor by a torch, and spikes going off
+        for (n, y) in [(0, 6), (1, 7), (2, 6), (3, 7)] {
+            let mut g = on(&HALL, 5, y);
+            if n == 2 { g = on(&["#######", "###.###", "###.###", "###.###", "###.###", "###.###", "###.###", "###.###", "#######"], 3, 6); g.map.hang((3, 4), (1, 0)); }
+            g.map.traps.push(((if n == 2 { 3 } else { 5 }, if n == 3 { 6 } else { 5 }), Trap::Spikes));
+            if n == 3 { g.key(Key::Up); for _ in 0..5 { g.update(&mut vec![]); } }
+            v.push((format!("trap{n}"), g));
         }
         // a secret door ahead, one on your left, and the first one as it falls
         for (n, (x, y), dir) in [(0, (5, 1), Dir::N), (1, (5, 2), Dir::N), (2, (1, 4), Dir::N), (3, (5, 1), Dir::N), (4, (5, 1), Dir::N)] {

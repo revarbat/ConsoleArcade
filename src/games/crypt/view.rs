@@ -226,6 +226,9 @@ fn on_wall(sc: &Scene, hit: &Hit, v: f32, fine: bool) -> Option<(char, u8)> {
 /// Past this the crack round a secret door does not show. The wall right in front of you is at 1.5.
 const CRACK_FAR: f32 = 3.0;
 
+/// Past this a trap in the floor does not show. The square in front of you is at 2.
+const PLATE_FAR: f32 = 3.6;
+
 /// The thin crack round a secret door, if it runs here: straight across the stones, as faint as
 /// mortar (false) but for one black chip on each side (true). All faint, and nobody finds it; all
 /// black, and nobody can miss it.
@@ -236,13 +239,14 @@ fn crack(u: f32, v: f32, du: f32, dv: f32) -> Option<bool> {
     (top.abs() <= dv / 2.0 && side < 0.0).then_some(false)
 }
 
-/// A wooden door in a stone frame, with iron bands and a ring to pull. `fine` as for on_wall.
-fn door(hit: &Hit, v: f32, fine: bool) -> Option<(char, u8)> {
+/// A wooden door in a stone frame, with iron bands and a ring to pull: gold, or dull iron if the
+/// door is rigged. `fine` as for on_wall.
+fn door(hit: &Hit, v: f32, fine: bool, rigged: bool) -> Option<(char, u8)> {
     let u = hit.u.fract() - 0.5;
     if u.abs() > 0.4 || v < 0.12 { return None; }
     let fade = |c: u8| dim(c, (hit.z - 2.5).clamp(0.0, 2.0) as u8);
     if u.abs() > 0.36 || v < 0.17 { return Some((' ', 0)); } // the gap round it
-    if ((u - 0.25) / 0.06).powi(2) + ((v - 0.56) / 0.05).powi(2) < 1.0 { return Some(('▓', fade(178))); }
+    if ((u - 0.25) / 0.06).powi(2) + ((v - 0.56) / 0.05).powi(2) < 1.0 { return Some(('▓', fade(if rigged { 242 } else { 178 }))); }
     if [0.3, 0.8].iter().any(|b| (v - b).abs() < 0.035) { return Some(('▓', fade(242))); }
     let plank = (u + 0.36) / 0.144;
     if fine && plank.fract() < 0.12 { return Some(('░', fade(94))); }
@@ -257,7 +261,7 @@ fn stone(sc: &Scene, hit: &Hit, v: f32, du: f32, dv: f32) -> (char, u8) {
     // a shut door ahead, or an open one back against the wall of its doorway
     let sq = (hit.at.0.floor() as i32, hit.at.1.floor() as i32);
     if sc.map.get(hit.cell.0, hit.cell.1) == Cell::Door || (hit.plane & 1 == 0 && sc.map.opened.contains(&sq)) {
-        if let Some(cell) = door(hit, v, du < 0.09 && dv < 0.06) { return cell; }
+        if let Some(cell) = door(hit, v, du < 0.09 && dv < 0.06, sc.map.traps.iter().any(|t| t.0 == hit.cell)) { return cell; }
     } else if sc.map.secret_door(hit.cell) {
         if let Some(black) = crack(hit.u.fract(), v, du, dv).filter(|_| hit.z < CRACK_FAR) { return if black { (' ', 0) } else { ('░', tone(-0.12, 0)) }; }
     } else if let Some(cell) = on_wall(sc, hit, v, du < 0.09 && dv < 0.06) { return cell; }
@@ -307,6 +311,11 @@ pub fn draw_view(scr: &mut Screen, sc: &Scene) {
                 let step = (deep * 5.0).clamp(0.0, 4.0);
                 if u.abs().max(v.abs()) > 0.4 { plot(x, y, '▓', if z < 5.0 { 220 } else { 178 }); }
                 else { plot(x, y, '=', [222, 137, 95, 239, 235][step as usize]); }
+                continue;
+            }
+            if below > 0.0 && z < PLATE_FAR && u.abs().max(v.abs()) < 0.34 && map.traps.iter().any(|t| t.0 == sq) {
+                // a loose stone: one slab where there should be four, a shade too dark, with two chipped corners
+                if u * v > 0.0 && u.abs().min(v.abs()) > 0.2 { plot(x, y, ' ', 0); } else { plot(x, y, '░', sc.tone(px, py, z, -0.08, 0)); }
                 continue;
             }
             if below > 0.0 && sq != (cam.at.0 as i32, cam.at.1 as i32) && hash(sq.0, sq.1, 9) % 11 == 0 && (u / 0.4).powi(2) + (v / 0.3).powi(2) < 1.0 {
@@ -446,6 +455,20 @@ mod tests {
         draw_view(&mut scr, &scene(&m, Eye { x: 3.0, y: 3.0, ang: 0.0 }));
         let g = geom(100, 30);
         assert!(wall(&scr, 10, g.y0.round() as usize));
+    }
+
+    #[test]
+    fn a_trap_shows_only_from_close_by() {
+        let shot = |y: f32, trap: bool| {
+            let mut m = Map::new(3, 9);
+            for y in 1..8 { m.set(1, y, Cell::Floor); }
+            if trap { m.traps.push(((1, 1), crate::games::crypt::map::Trap::Spikes)); }
+            let mut scr = Screen::new(60, 20);
+            draw_view(&mut scr, &scene(&m, Eye { x: 1.0, y, ang: 0.0 }));
+            scr.render(256)
+        };
+        assert!(shot(2.0, true) != shot(2.0, false) && shot(3.0, true) != shot(3.0, false), "one and two steps off");
+        assert!(shot(5.0, true) == shot(5.0, false), "not from afar");
     }
 
     #[test]
