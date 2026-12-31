@@ -8,6 +8,7 @@ pub const INFO: Info = Info {
     logo,
     tagline: "the fleet is landing - hold the line",
     help: "left/right move   space fire",
+    keys: &[("left right", "move"), ("space", "fire")],
     make: |w, h, seed| Box::new(Armada::new(w, h, seed)),
 };
 

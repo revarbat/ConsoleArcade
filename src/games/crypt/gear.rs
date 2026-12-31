@@ -186,11 +186,13 @@ impl Crypt {
             scr.put(x + 22, y, what, col(C_TEXT));
         }
         let [sword, armor] = self.gear;
-        scr.put(x, y + 12, "GEAR", C_CYAN);
+        scr.put(x, y + 12, "GEAR AND SKILL", C_CYAN);
         scr.put(x + 5, y + 13, &sword.name(), sword.col());
         scr.put(x + 22, y + 13, &format!("{} damage a blow", self.sword_dmg()), C_TEXT);
         scr.put(x + 5, y + 14, &armor.name(), armor.col());
         scr.put(x + 22, y + 14, &if armor.plus < 0 { format!("blows hurt {}% more", -10 * armor.plus) } else { format!("stops {}% of each blow", 10 * armor.plus) }, C_TEXT);
+        scr.put(x + 5, y + 15, "disarm traps", C_WHITE);
+        scr.put(x + 22, y + 15, &format!("{}% chance ({} so far)", self.knack(), self.disarmed), C_TEXT);
         scr.put_center(h - 1, "1-8 reads a scroll   r back", C_CYAN);
     }
 }

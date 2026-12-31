@@ -8,6 +8,7 @@ pub const INFO: Info = Info {
     logo,
     tagline: "hold the rim - nothing climbs out of the vortex",
     help: "left/right move   space fire   b zapper (once a level)",
+    keys: &[("left right", "move round the rim"), ("space", "fire"), ("b", "zapper, once a level")],
     make: |w, h, seed| Box::new(Vortex::new(w, h, seed)),
 };
 

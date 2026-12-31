@@ -10,6 +10,7 @@ pub const INFO: Info = Info {
     logo,
     tagline: "the hive lines up... then it dives",
     help: "left/right move   space fire",
+    keys: &[("left right", "move"), ("space", "fire")],
     make: |w, h, seed| Box::new(Swarm::new(w, h, seed)),
 };
 

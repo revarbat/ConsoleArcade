@@ -9,6 +9,7 @@ pub const INFO: Info = Info {
     logo,
     tagline: "crack the rocks before they crack you",
     help: "arrows turn/thrust   space fire   down hyperspace",
+    keys: &[("left right", "turn"), ("up", "thrust"), ("space", "fire"), ("down", "hyperspace")],
     make: |w, h, seed| Box::new(Meteors::new(w, h, seed)),
 };
 

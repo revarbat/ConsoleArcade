@@ -27,6 +27,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_pause_screen_lists_every_key() {
+        for g in ALL {
+            let mut scr = Screen::new(60, 20);
+            scr.put(0, 0, "the HUD", 7);
+            crate::common::shell::draw_pause(&mut scr, g, true);
+            let text = scr.text();
+            println!("{text}"); // cargo test pause_screen -- --nocapture
+            assert!(text.starts_with("the HUD") && text.contains("P A U S E D") && text.contains("q = title"), "{text}");
+            for (key, what) in g.keys { assert!(key.len() < 12 && text.contains(&format!("  {key:<12}{what}  ")), "{key} in {}", g.id); }
+        }
+    }
+
     /// Mashes the keys in every game, at several window sizes, until it is over a few times.
     #[test]
     fn every_game_plays_to_the_end() {

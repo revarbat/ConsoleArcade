@@ -39,6 +39,8 @@ pub struct Info {
     pub tagline: &'static str,
     /// The game's keys on one line (at most MIN_W wide), e.g. "arrows move   space fire".
     pub help: &'static str,
+    /// Each key and what it does, for the pause screen: at most 11.
+    pub keys: &'static [(&'static str, &'static str)],
     /// Starts a new game for a w x h screen.
     pub make: fn(w: usize, h: usize, seed: u64) -> Box<dyn Game>,
 }
@@ -161,6 +163,20 @@ fn type_name(name: &mut String, c: u8) -> bool {
     false
 }
 
+/// The pause panel, with the game's keys.
+pub fn draw_pause(scr: &mut Screen, info: &Info, blink: bool) {
+    let keys = info.keys.iter().chain(&[("w a s d", "same as the arrows")]);
+    let (w, h) = (keys.clone().map(|k| k.1.len()).max().unwrap_or(0) as i32 + 16, info.keys.len() as i32 + 8);
+    let (x, y) = ((scr.w as i32 - w) / 2, (scr.h as i32 - h + 1) / 2);
+    scr.fill(x, y, w as usize, h as usize);
+    scr.put_center(y + 1, "P A U S E D", if blink { C_YELLOW } else { C_ORANGE });
+    for (i, (key, what)) in keys.enumerate() {
+        scr.put(x + 2, y + 3 + i as i32, key, C_CYAN);
+        scr.put(x + 14, y + 3 + i as i32, what, C_TEXT);
+    }
+    scr.put_center(y + h - 2, "p = resume    q = title", C_YELLOW);
+}
+
 /// Plays until the player goes back to the title (Some) or quits (None).
 fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
     let mut g = (info.make)(ctx.scr.w, ctx.scr.h, super::seed());
@@ -208,10 +224,7 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
         g.draw(scr, hi);
         let blink = tick / 8 % 2 == 0;
         if paused {
-            let y = scr.h as i32 / 2 - 2;
-            scr.fill(scr.center("                            "), y, 28, 5);
-            scr.put_center(y + 1, "P A U S E D", if blink { C_YELLOW } else { C_ORANGE });
-            scr.put_center(y + 3, "p = resume    q = title", C_TEXT);
+            draw_pause(scr, info, blink);
         } else if over_for > 0 {
             // a panel over the last frame of the game
             let rows = table.len().clamp(1, scores::LEN).min(scr.h.saturating_sub(10));
@@ -249,7 +262,7 @@ mod tests {
         fn score(&self) -> u32 { 70 }
         fn over(&self) -> bool { self.over }
     }
-    const STUB: Info = Info { id: "shell-test", name: "Stub", logo: || big_text("ACE"), tagline: "a tagline", help: "some help", make: |_, _, _| Box::new(Stub { over: false }) };
+    const STUB: Info = Info { id: "shell-test", name: "Stub", logo: || big_text("ACE"), tagline: "a tagline", help: "some help", keys: &[("x", "ends it")], make: |_, _, _| Box::new(Stub { over: false }) };
 
     /// Takes what the shell draws, for the test to read.
     #[derive(Clone, Default)]
@@ -284,6 +297,7 @@ mod tests {
         press(b"w");
         press(b"p");
         see("P A U S E D");
+        see("x           ends it");
         press(b"x"); // not for the game now
         press(b"p");
         // the window grows, then gets too small for a while

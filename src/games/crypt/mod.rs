@@ -19,6 +19,19 @@ pub const INFO: Info = Info {
     logo,
     tagline: "crawl the crypt, slay what lurks, find the stairs down",
     help: "arrows move  space hit  1-4 f cast  g spells  r pack  m map",
+    keys: &[
+        ("up down", "step ahead or back"),
+        ("left right", "turn"),
+        ("A D", "step sideways (or shift+left, shift+right)"),
+        ("space", "hit with your sword"),
+        ("1 2 3 4", "pick runes for a spell"),
+        ("f", "cast the spell"),
+        ("c", "open or shut a door, disarm a trap"),
+        (">", "take the stairs, use an altar, swap gear"),
+        ("g", "spell book"),
+        ("r", "pack: scrolls and gear"),
+        ("m", "map"),
+    ],
     make: |w, h, seed| Box::new(Crypt::new(w, h, seed)),
 };
 
@@ -258,6 +271,8 @@ pub struct Crypt {
     /// Frames left of seeing foes through walls, and of the bubble that nothing gets through.
     sight: u32,
     bubble: u32,
+    /// Traps you have disarmed: each makes you better at it.
+    disarmed: u32,
     /// Frames left of the view opening up after the stairs.
     fade: u32,
     hp: i32,
@@ -334,7 +349,7 @@ impl Crypt {
     fn new(_w: usize, _h: usize, seed: u64) -> Crypt {
         let mut rng = Rng::new(seed);
         let (map, pos) = map::generate(&mut rng);
-        let mut g = Crypt { map, pos, dir: Dir::N, turn: 0.0, glide: (0, (0, 0)), step_cd: 0, show_map: false, show_book: false, show_pack: false, scrolls: [0; 8], gear: Gear::PLAIN, sight: 0, bubble: 0, fade: 0, hp: MAX_HP, mp: MAX_MP, max_hp: MAX_HP, max_mp: MAX_MP, gold: 0, floor: 1, score: 0,
+        let mut g = Crypt { map, pos, dir: Dir::N, turn: 0.0, glide: (0, (0, 0)), step_cd: 0, show_map: false, show_book: false, show_pack: false, scrolls: [0; 8], gear: Gear::PLAIN, sight: 0, bubble: 0, disarmed: 0, fade: 0, hp: MAX_HP, mp: MAX_MP, max_hp: MAX_HP, max_mp: MAX_MP, gold: 0, floor: 1, score: 0,
             monsters: vec![], missiles: vec![], items: vec![], bones: vec![], known: vec![Rune::Fire, Rune::Frost], loaded: vec![], last: vec![Rune::Fire], ward: 0, ward_left: 0, cloak: 0, cloak_dmg: 0, mends: 0, cast_cd: 0, chill: 0, stuck: 0, slippery: 0, zones: vec![], paths: (vec![], (-1, -1)), door_paths: vec![], stay: 0, stairs: None, altar: None, power: [0; 4], won: false, show_end: false, end_in: 0, fx: vec![], dying: vec![], bolts: vec![], pops: vec![], blessed: 0, early: None, swing: 0, hurt: 0, slash: (0, None), warn: None,
             msg: (String::new(), 0), sfx: vec![], tick: 0, rng };
         g.populate();
@@ -836,15 +851,12 @@ impl Crypt {
             Some(i) => if !self.blocks(i) { self.hit_monster(i, self.sword_dmg(), None) },
             None => {
                 let p = (self.pos.0 + f.0, self.pos.1 + f.1);
-                if self.map.take_trap(p).is_some() {
-                    self.sfx.push(Sfx::Pop);
-                    self.say("you break a trap");
-                } else if self.map.open(p.0, p.1) { self.sfx.push(Sfx::Thrust); } else if !self.open_door(p) && !self.break_door(p) { self.sfx.push(Sfx::Hit); }
+                if self.map.open(p.0, p.1) { self.sfx.push(Sfx::Thrust); } else if self.open_door(p) { self.spring(p); } else if !self.break_door(p) { self.sfx.push(Sfx::Hit); }
             }
         }
     }
 
-    /// You stepped on the loose stone at `at`, or opened the rigged door there: it goes off at you.
+    /// You stepped on the loose stone at `at`, opened the rigged door there, or fumbled: it goes off at you.
     /// Monsters know where the traps are, and don't set them off.
     fn spring(&mut self, at: (i32, i32)) {
         let Some(trap) = self.map.take_trap(at) else { return };
@@ -853,7 +865,7 @@ impl Crypt {
             Trap::Spikes => {
                 self.dying.push((&SPIKES, (p.0 as f32, p.1 as f32, 0.0), DYING_FRAMES));
                 self.hit_player(2 + self.floor as i32 / 4, p);
-                self.say(if door { "spikes! never trust a dull door ring" } else { "spikes! look out for loose stones" });
+                self.say(if door { "spikes! c disarms a dull door ring" } else { "spikes! c disarms a loose stone" });
             }
             Trap::Flames => {
                 self.zones.push((p, Zone::Fire, 90, 2));
@@ -875,6 +887,24 @@ impl Crypt {
         self.door_paths = self.map.steps_to(self.pos, true);
     }
 
+    /// Your chance to disarm a trap, in percent: 25, then 30, then ever smaller steps up to 99.
+    fn knack(&self) -> u32 { (99.0 - 74.0 * (69.0f32 / 74.0).powf(self.disarmed as f32)).round() as u32 }
+
+    /// Tries to disarm the trap at p. If you fumble, it goes off. False if there is none.
+    fn disarm(&mut self, p: (i32, i32)) -> bool {
+        if self.monster_at(p.0, p.1).is_some() || !self.map.traps.iter().any(|t| t.0 == p) { return false; }
+        if self.rng.below(100) as u32 >= self.knack() {
+            self.spring(p);
+            self.say("your hand slips: the trap goes off!");
+            return true;
+        }
+        self.map.take_trap(p);
+        self.disarmed += 1;
+        self.sfx.push(Sfx::Pop);
+        self.say(&format!("trap disarmed! your skill is {}% now", self.knack()));
+        true
+    }
+
     /// Opens the door at p, if there is a shut one.
     fn open_door(&mut self, p: (i32, i32)) -> bool {
         if !self.map.open_door(p) { return false; }
@@ -889,8 +919,8 @@ impl Crypt {
         let next = |d: Dir| (self.pos.0 + d.step().0, self.pos.1 + d.step().1);
         let (r, l) = (self.dir.right(), self.dir.left());
         let round = [next(self.dir), next(r.right()), next(r), next(l)];
-        if self.open_door(round[0]) { self.spring(round[0]); return; }
-        let Some(p) = round.into_iter().find(|p| self.map.opened.contains(p)) else { self.say("no door next to you"); return };
+        if self.disarm(round[0]) || self.open_door(round[0]) { return; }
+        let Some(p) = round.into_iter().find(|p| self.map.opened.contains(p)) else { self.say("no door or trap next to you"); return };
         if self.monster_at(p.0, p.1).is_some() || self.zone_at(p, Zone::Ice) { self.say("something is in the doorway"); return; }
         self.map.shut_door(p);
         self.find_paths();
@@ -1916,7 +1946,7 @@ mod tests {
     }
 
     #[test]
-    fn traps_go_off_once_and_the_sword_breaks_them() {
+    fn traps_go_off_once() {
         let hall = |trap| {
             let mut g = on(&["###", "#.#", "#.#", "#.#", "#.#", "#.#", "###"], 1, 5);
             g.map.traps.push(((1, 4), trap));
@@ -1934,10 +1964,35 @@ mod tests {
         put(&mut g, Kind::Rat, 1, 1);
         g.key(Key::Up);
         assert!(g.hp == 20 && g.monsters[0].hunts);
-        let mut g = hall(Trap::Spikes);
-        g.key(Key::Char(b' '));
-        g.key(Key::Up);
-        assert!(g.pos == (1, 4) && g.hp == 20, "broken from a step away");
+    }
+
+    #[test]
+    fn the_more_traps_you_disarm_the_better_you_get() {
+        // how many of 300 tries go well; the others go off at you
+        let wins = |rows: &[&str], skill: u32| (0..300).filter(|&seed| {
+            let mut g = on(rows, 1, 3);
+            (g.rng, g.disarmed) = (dice(seed), skill);
+            g.map.traps.push(((1, 2), Trap::Spikes));
+            g.key(Key::Char(b' '));
+            assert_eq!(g.map.traps.len(), 1, "a sword is no tool for this");
+            g.key(Key::Char(b'c'));
+            let won = g.disarmed > skill;
+            assert!(g.map.traps.is_empty() && g.pos == (1, 3) && g.hp == if won { 20 } else { 18 });
+            assert!(g.msg.0.contains(if won { "disarmed" } else { "slips" }));
+            won
+        }).count();
+        let hall = ["###", "#.#", "#.#", "#.#", "###"];
+        let (new, old, master) = (wins(&hall, 0), wins(&hall, 8), wins(&hall, 999));
+        assert!((55..95).contains(&new) && (145..195).contains(&old) && (290..=300).contains(&master), "{new} {old} {master}");
+        let mut g = on(&hall, 1, 3);
+        let skill = [0, 1, 2, 10, 20, 40, 999].map(|n| { g.disarmed = n; g.knack() });
+        assert_eq!(skill, [25, 30, 35, 62, 81, 94, 99], "smaller and smaller steps");
+        // not under a monster's feet
+        let mut g = on(&hall, 1, 3);
+        g.map.traps.push(((1, 2), Trap::Spikes));
+        put(&mut g, Kind::Rat, 1, 2);
+        g.key(Key::Char(b'c'));
+        assert!(g.map.traps.len() == 1 && g.msg.0.contains("next to you"));
     }
 
     #[test]
@@ -1947,7 +2002,7 @@ mod tests {
             g.map.traps.push(((1, 2), trap));
             g
         };
-        for key in [Key::Up, Key::Char(b'c')] {
+        for key in [Key::Up, Key::Char(b' ')] {
             let mut g = hall(Trap::Spikes);
             g.key(key);
             assert!(g.hp == 18 && g.map.open(1, 2) && g.map.traps.is_empty());
@@ -1955,13 +2010,12 @@ mod tests {
         let mut g = hall(Trap::Flames);
         g.key(Key::Up);
         assert!(g.zone_at(g.pos, Zone::Fire));
-        // the first blow breaks the trap, the second opens the door
+        // the first c sees to the trap, the second opens the door
         let mut g = hall(Trap::Spikes);
-        g.key(Key::Char(b' '));
+        g.key(Key::Char(b'c'));
         assert!(!g.map.open(1, 2) && g.map.traps.is_empty());
-        for _ in 0..=SWORD_CD { g.update(&mut vec![]); }
-        g.key(Key::Char(b' '));
-        assert!(g.map.open(1, 2) && g.hp == 20);
+        g.key(Key::Char(b'c'));
+        assert!(g.map.open(1, 2));
         // one with hands opens it safely
         let mut g = hall(Trap::Spikes);
         g.pos = (1, 4);
@@ -2650,7 +2704,7 @@ mod tests {
             let known = |armor, plus: i32| Gear { armor, plus, cursed: plus < 0, known: true };
             match n {
                 0 => for (x, y, loot) in [(4, 5, Loot::Gear(known(false, 1))), (5, 5, Loot::Scroll(Scroll::Truth)), (6, 5, Loot::Gear(known(true, 1))), (4, 4, Loot::Scroll(Scroll::Truth)), (6, 4, Loot::Gear(known(false, 1)))] { g.items.push(Item { x, y, loot }); },
-                1 => (g.show_pack, g.scrolls, g.gear) = (true, [1, 0, 2, 0, 1, 0, 3, 1], [known(false, 2), known(true, -1)]),
+                1 => (g.show_pack, g.disarmed, g.scrolls, g.gear) = (true, 4, [1, 0, 2, 0, 1, 0, 3, 1], [known(false, 2), known(true, -1)]),
                 2 | 3 => {
                     (g.sight, g.show_map) = (700, n == 3);
                     put(&mut g, Kind::Troll, 4, 2);

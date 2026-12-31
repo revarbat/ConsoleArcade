@@ -9,6 +9,7 @@ pub const INFO: Info = Info {
     logo: || big_text("SENTINEL"),
     tagline: "save the humanoids Y from the landers <o>",
     help: "arrows fly   space fire   b smart bomb",
+    keys: &[("arrows", "fly"), ("space", "fire"), ("b", "smart bomb")],
     make: |w, h, seed| Box::new(Sentinel::new(w, h, seed)),
 };
 

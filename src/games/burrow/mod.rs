@@ -8,6 +8,7 @@ pub const INFO: Info = Info {
     logo,
     tagline: "dig deep, pump up the grubs Oo and embers *^ till they pop",
     help: "arrows dig   space harpoon, space again to pump",
+    keys: &[("arrows", "dig"), ("space", "harpoon; again to pump")],
     make: |w, h, seed| Box::new(Burrow::new(w, h, seed)),
 };
 
