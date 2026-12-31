@@ -325,6 +325,100 @@ pub static DRAGON: Art = Art { tall: 1.0, col: 160, fill: Some(124), tints: &[("
   VV
 "#] };
 
+const ICE_TINTS: &[(&str, u8)] = &[("oO", C_WHITE), ("V", C_WHITE), ("=", 153), ("w", 24), ("*", C_LIGHT_CYAN)];
+/// The dragon that breathes ice.
+pub static ICE_DRAGON: Art = Art { tall: DRAGON.tall, col: 74, fill: Some(25), tints: ICE_TINTS, sizes: DRAGON.sizes };
+pub static ICE_DRAGON_UP: Art = Art { tall: DRAGON_UP.tall, col: 74, fill: Some(25), tints: ICE_TINTS, sizes: DRAGON_UP.sizes };
+
+const STORM_TINTS: &[(&str, u8)] = &[("oO", C_LIGHT_CYAN), ("V", C_WHITE), ("=", 229), ("w", 100), ("*", C_YELLOW)];
+/// The dragon that breathes lightning.
+pub static STORM_DRAGON: Art = Art { tall: DRAGON.tall, col: 185, fill: Some(100), tints: STORM_TINTS, sizes: DRAGON.sizes };
+pub static STORM_DRAGON_UP: Art = Art { tall: DRAGON_UP.tall, col: 185, fill: Some(100), tints: STORM_TINTS, sizes: DRAGON_UP.sizes };
+
+/// The most heads a hydra can have.
+pub const MOST_HEADS: usize = 7;
+
+/// The hydra with this many heads, and with or without a bleeding stump.
+pub fn hydra(heads: i32, stump: bool) -> &'static Art {
+    static ALL: std::sync::LazyLock<Vec<Art>> = std::sync::LazyLock::new(|| (0..=MOST_HEADS).flat_map(|n| [false, true].map(|stump| {
+        let sizes: Vec<&'static str> = (0..HYDRAS.len()).map(|k| &*Box::leak(draw_hydra(&HYDRAS[k], n, stump).into_boxed_str())).collect();
+        Art { tall: 0.98, col: 71, fill: Some(65), tints: &[("oO", C_YELLOW), ("V", C_WHITE), ("=", 143), ("▒", 65), ("*", C_RED)], sizes: Box::leak(sizes.into_boxed_slice()) }
+    })).collect());
+    &ALL[(heads.max(0) as usize).min(MOST_HEADS) * 2 + stump as usize]
+}
+
+/// One size of hydra: its head, its body, columns between heads, the rows of the heads at the
+/// back, at the sides and in front, the row of the body, and how thick a neck is.
+struct Hydra { head: &'static str, body: &'static str, apart: f32, rows: [i32; 3], top: i32, neck: i32 }
+
+const HYDRAS: [Hydra; 5] = [
+    Hydra { head: r#"
+ .-^-^-.
+/(O) (O)\
+|  . .  |
+ \V_V_V/"#, body: r#"
+      .-'''''''''''-.
+   .-'               '-.
+  /     ===========     \        /|
+ |     =============     |   __.' /
+ |     =============     '--'   .'
+  \     ===========      .___.-'
+ /VVV\_____________/VVV\-'"#, apart: 10.0, rows: [0, 2, 6], top: 11, neck: 3 },
+    Hydra { head: r#"
+ .^^.
+/O  O\
+ \VV/"#, body: r#"
+    .-'''''''-.
+  .'  =======  '.    /|
+ |   =========   |__/ /
+ |   =========   ___.'
+ /VV\_=======_/VV\"#, apart: 6.4, rows: [0, 1, 3], top: 6, neck: 2 },
+    Hydra { head: "\n(oo)\n\\VV/", body: r#"
+   .-----.
+ .' ===== '. /|
+ |  =====  |_//
+ /V\_===_/V\-'"#, apart: 4.6, rows: [0, 0, 2], top: 5, neck: 1 },
+    Hydra { head: "\noo\nVV", body: r#"
+  .-----.
+ / ===== \_/|
+ \_=====___/"#, apart: 3.4, rows: [0, 0, 2], top: 4, neck: 1 },
+    Hydra { head: "\no", body: "\n(===)~", apart: 1.5, rows: [0, 0, 1], top: 2, neck: 1 },
+];
+
+fn draw_hydra(s: &Hydra, heads: usize, stump: bool) -> String {
+    // where heads grow, in the order they do: across, and which row
+    const SPOTS: [(f32, usize); MOST_HEADS] = [(0.0, 0), (-1.1, 1), (1.1, 1), (-0.55, 2), (0.55, 2), (-1.75, 2), (1.75, 2)];
+    let (wide, mid) = ((s.apart * 3.5) as usize + 14, (s.apart * 1.75) as i32 + 5);
+    let size = |t: &str| (t.lines().skip(1).map(|l| l.chars().count()).max().unwrap_or(0) as i32, t.lines().count() as i32 - 1);
+    let ((hw, hh), (_, bh)) = (size(s.head), size(s.body));
+    let bw = s.body.lines().nth(1).unwrap_or("").chars().count() as i32; // without the tail
+    let mut out = vec![vec![' '; wide]; (s.top + bh) as usize];
+    let mut put = |x: i32, y: i32, c: char| if let Some(cell) = out.get_mut(y.max(0) as usize).and_then(|r| r.get_mut(x.max(0) as usize)) { *cell = c; };
+    // a drawing with its spaces: those inside the outline cover what is behind
+    let stamp = |t: &str, x: i32, y: i32, put: &mut dyn FnMut(i32, i32, char)| for (j, l) in t.lines().skip(1).enumerate() {
+        let lead = l.chars().take_while(|c| *c == ' ').count();
+        for (i, c) in l.chars().enumerate().skip(lead) { put(x + i as i32, y + j as i32, c); }
+    };
+    let count = (heads + stump as usize).min(MOST_HEADS);
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|&k| SPOTS[k].1);
+    for k in order {
+        let (across, row) = SPOTS[k];
+        let bleeds = stump && k + 1 == count;
+        let (hx, hy) = (mid as f32 + across * s.apart, s.rows[row] + if bleeds { hh } else { 0 });
+        for y in hy + hh - bleeds as i32..=s.top {
+            // the neck bends in towards the shoulders
+            let t = (y - hy) as f32 / (s.top - hy).max(1) as f32;
+            let x = hx + (mid as f32 + across * s.apart * 0.45 - hx) * t * t;
+            for i in 0..s.neck { put(x.round() as i32 - s.neck / 2 + i, y, if bleeds && y < hy + hh { '*' } else { '▒' }); }
+        }
+        if !bleeds { stamp(s.head, hx.round() as i32 - hw / 2, hy, &mut put); }
+    }
+    stamp(s.body, mid - bw / 2, s.top, &mut put);
+    // empty rows keep their spaces, so it is as tall without its upper heads
+    out.iter().map(|r| r.iter().collect::<String>()).collect::<Vec<_>>().join("\n")
+}
+
 const BAT_TINTS: &[(&str, u8)] = &[("o", C_YELLOW), ("vV", C_WHITE)];
 /// Wings up, wings down.
 pub static BAT: [Art; 2] = [

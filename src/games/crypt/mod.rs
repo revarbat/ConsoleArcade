@@ -35,9 +35,12 @@ const MP_EVERY: u64 = 75; // frames per point of mana; kills give more
 const CAST_CD: u32 = 12; // frames between spells
 const WARD_FRAMES: u32 = 360;
 const THAW_FRAMES: u32 = 120; // after a freeze, the next one doesn't hold
+const CHILL_FRAMES: u32 = 75;
+const SHOCK_FRAMES: u32 = 60;
 const WEB_FRAMES: u32 = 75;
 const HEARS: u32 = 5; // steps off, through a shut door, at which a monster with hands comes for you
 const HUNT_AFTER: u32 = 2700; // frames on one floor before hunters come, a minute and a half
+const REGROW_FRAMES: u32 = 50; // the time you have to burn a hydra's stump
 const DYING_FRAMES: u32 = 14;
 const END_FRAMES: u32 = 50;
 const FADE_FRAMES: u32 = 16;
@@ -45,16 +48,16 @@ const HUNT_EVERY: u32 = 900;
 const MISSILE_FRAMES: u32 = 2; // frames per square
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Kind { Rat, Bat, Skeleton, Slime, Slimelet, Archer, Spider, Ghost, Troll, Mage, Minotaur, Knight, Wraith, Necromancer, Mimic, Dragon, Lich }
+enum Kind { Rat, Bat, Skeleton, Slime, Slimelet, Archer, Spider, Ghost, Troll, Mage, Minotaur, Knight, Wraith, Necromancer, Mimic, Dragon, Lich, Hydra }
 /// In the order they start to show up, three on floor 1 and then two more each floor. Not in
 /// this list: the dragon, which comes alone, one per floor from DRAGON_FLOOR, slimelets, and
 /// the mimic, which waits among the gold.
-const KINDS: [Kind; 13] = [Kind::Rat, Kind::Bat, Kind::Skeleton, Kind::Slime, Kind::Archer, Kind::Spider, Kind::Ghost, Kind::Troll, Kind::Knight, Kind::Mage, Kind::Minotaur, Kind::Wraith, Kind::Necromancer];
+const KINDS: [Kind; 14] = [Kind::Rat, Kind::Bat, Kind::Skeleton, Kind::Slime, Kind::Archer, Kind::Spider, Kind::Ghost, Kind::Troll, Kind::Knight, Kind::Mage, Kind::Minotaur, Kind::Hydra, Kind::Wraith, Kind::Necromancer];
 /// Who goes about with whom.
-const SQUADS: [&[Kind]; 16] = {
+const SQUADS: [&[Kind]; 17] = {
     use Kind::*;
     [&[Rat, Rat, Rat], &[Bat, Bat], &[Skeleton], &[Skeleton, Rat, Rat], &[Slime], &[Skeleton, Skeleton, Archer], &[Archer, Rat, Rat], &[Spider, Bat], &[Slime, Slime],
-        &[Ghost, Ghost], &[Troll, Archer], &[Knight, Archer], &[Knight, Mage], &[Minotaur], &[Wraith, Ghost], &[Necromancer, Skeleton, Skeleton]]
+        &[Ghost, Ghost], &[Troll, Archer], &[Knight, Archer], &[Knight, Mage], &[Minotaur], &[Hydra], &[Wraith, Ghost], &[Necromancer, Skeleton, Skeleton]]
 };
 /// The lich, lord of the crypt, waits here. Its seal holds the stairs shut until it falls.
 const LICH_FLOOR: u32 = 10;
@@ -84,6 +87,7 @@ impl Kind {
             Kind::Troll => (14, 4, 24, 80, &TROLL),
             Kind::Mage => (5, 1, 16, 60, &MAGE),
             Kind::Minotaur => (16, 5, 16, 100, &MINOTAUR),
+            Kind::Hydra => (4, 3, 20, 200, hydra(3, false)), // the health is that of one head
             Kind::Knight => (10, 3, 18, 90, &KNIGHT),
             Kind::Wraith => (9, 1, 15, 100, &WRAITH),
             Kind::Necromancer => (10, 2, 20, 150, &NECROMANCER),
@@ -107,9 +111,9 @@ impl Kind {
         match (self, by) {
             (Kind::Skeleton | Kind::Lich, Some(Rune::Frost)) | (Kind::Ghost | Kind::Wraith, None) | (Kind::Mage, Some(Rune::Fire)) => 0.5,
             (Kind::Slime | Kind::Slimelet, Some(Rune::Storm)) => 0.5,
-            (Kind::Dragon, Some(Rune::Fire)) => 0.0,
             (Kind::Slime | Kind::Slimelet | Kind::Spider | Kind::Wraith | Kind::Mimic, Some(Rune::Fire)) | (Kind::Bat | Kind::Knight, Some(Rune::Storm)) => 2.0,
-            (Kind::Ghost | Kind::Archer, Some(Rune::Storm)) | (Kind::Troll, Some(Rune::Fire)) | (Kind::Mage | Kind::Dragon, Some(Rune::Frost)) => 2.0,
+            (Kind::Ghost | Kind::Archer, Some(Rune::Storm)) | (Kind::Troll, Some(Rune::Fire)) | (Kind::Mage, Some(Rune::Frost)) => 2.0,
+            (Kind::Hydra, Some(Rune::Fire)) => 1.5,
             _ => 1.0,
         }
     }
@@ -137,7 +141,12 @@ struct Monster { kind: Kind, x: i32, y: i32, hp: i32, max_hp: i32, dmg: i32, cd:
     /// The way it turned when it last acted; None = it has not acted yet.
     faces: Option<(i32, i32)>,
     /// Frames a dragon's jaws stay open; and that it is about to breathe, and which way.
-    breath: u32, inhale: Option<(i32, i32)> }
+    breath: u32, inhale: Option<(i32, i32)>,
+    /// A hydra's heads, its open stumps, and frames until two heads grow from each of those.
+    /// `hp` is the health of the head you are fighting.
+    heads: i32, stumps: i32, regrow: u32,
+    /// What a dragon breathes: fire, frost or storm.
+    element: Rune }
 
 /// The way from (x, y) to p, along the longer gap.
 fn facing(x: i32, y: i32, p: (i32, i32)) -> (i32, i32) {
@@ -150,7 +159,18 @@ impl Monster {
     fn new(kind: Kind, x: i32, y: i32, floor: u32) -> Monster {
         let st = kind.stats();
         let hp = st.hp + (floor as i32 - 1) / 2;
-        Monster { kind, x, y, hp, max_hp: hp, dmg: st.dmg + (floor as i32 - 1) / 3, cd: st.speed, hurt: 0, glide: (0, 1, (0, 0)), frozen: 0, burn: 0, thawed: 0, raised: false, lunge: 0, charge: None, dazed: 0, hiding: kind == Kind::Mimic, hunts: false, undead: false, chant: None, faces: None, breath: 0, inhale: None }
+        Monster { kind, x, y, hp, max_hp: hp, dmg: st.dmg + (floor as i32 - 1) / 3, cd: st.speed, hurt: 0, glide: (0, 1, (0, 0)), frozen: 0, burn: 0, thawed: 0, raised: false, lunge: 0, charge: None, dazed: 0, hiding: kind == Kind::Mimic, hunts: false, undead: false, chant: None, faces: None, breath: 0, inhale: None, heads: 3, stumps: 0, regrow: 0, element: Rune::Fire }
+    }
+
+    /// As Kind::takes. A dragon shrugs off its own element, and each has its weak spot: frost for
+    /// fire, fire for frost, and steel for storm.
+    fn dragon_takes(&self, by: Option<Rune>) -> f32 {
+        match (self.element, by) {
+            (e, Some(r)) if e == r => 0.0,
+            (Rune::Fire, Some(Rune::Frost)) | (Rune::Frost, Some(Rune::Fire)) => 2.0,
+            (Rune::Storm, None) => 1.5,
+            _ => 1.0,
+        }
     }
 }
 
@@ -256,6 +276,8 @@ pub struct Crypt {
     mends: u32,
     /// Frames until you can cast again.
     cast_cd: u32,
+    /// Frames left chilled by ice: you walk at half speed.
+    chill: u32,
     /// Frames left stuck in a web.
     stuck: u32,
     /// Frames in which no new web holds you.
@@ -304,7 +326,7 @@ impl Crypt {
         let mut rng = Rng::new(seed);
         let (map, pos) = map::generate(&mut rng);
         let mut g = Crypt { map, pos, dir: Dir::N, turn: 0.0, glide: (0, (0, 0)), step_cd: 0, show_map: false, show_book: false, fade: 0, hp: MAX_HP, mp: MAX_MP, max_hp: MAX_HP, max_mp: MAX_MP, gold: 0, floor: 1, score: 0,
-            monsters: vec![], missiles: vec![], items: vec![], bones: vec![], known: vec![Rune::Fire, Rune::Frost], loaded: vec![], last: vec![Rune::Fire], ward: 0, ward_left: 0, cloak: 0, cloak_dmg: 0, mends: 0, cast_cd: 0, stuck: 0, slippery: 0, zones: vec![], paths: (vec![], (-1, -1)), door_paths: vec![], stay: 0, stairs: None, altar: None, power: [0; 4], won: false, show_end: false, end_in: 0, fx: vec![], dying: vec![], bolts: vec![], pops: vec![], blessed: 0, early: None, swing: 0, hurt: 0, slash: (0, None), warn: None,
+            monsters: vec![], missiles: vec![], items: vec![], bones: vec![], known: vec![Rune::Fire, Rune::Frost], loaded: vec![], last: vec![Rune::Fire], ward: 0, ward_left: 0, cloak: 0, cloak_dmg: 0, mends: 0, cast_cd: 0, chill: 0, stuck: 0, slippery: 0, zones: vec![], paths: (vec![], (-1, -1)), door_paths: vec![], stay: 0, stairs: None, altar: None, power: [0; 4], won: false, show_end: false, end_in: 0, fx: vec![], dying: vec![], bolts: vec![], pops: vec![], blessed: 0, early: None, swing: 0, hurt: 0, slash: (0, None), warn: None,
             msg: (String::new(), 0), sfx: vec![], tick: 0, rng };
         g.populate();
         g.look();
@@ -346,7 +368,10 @@ impl Crypt {
         let n = (3 + self.floor as usize * 2).min(14);
         if self.floor >= DRAGON_FLOOR {
             let lord = if self.floor == LICH_FLOOR { Kind::Lich } else { Kind::Dragon };
-            if let Some((x, y)) = self.free_spot(5).or_else(|| self.dragon_room(5)) { self.monsters.push(Monster::new(lord, x, y, self.floor)); }
+            if let Some((x, y)) = self.free_spot(5).or_else(|| self.dragon_room(5)) {
+                let element = [Rune::Fire, Rune::Frost, Rune::Storm][self.rng.below(3)];
+                self.monsters.push(Monster { element, ..Monster::new(lord, x, y, self.floor) });
+            }
         }
         // the newest kinds are the likeliest to turn up, and the oldest stop coming
         let kinds = (1 + 2 * self.floor as usize).min(KINDS.len());
@@ -473,10 +498,10 @@ impl Crypt {
     fn hit_monster(&mut self, i: usize, dmg: i32, by: Option<Rune>) {
         let m = &mut self.monsters[i];
         m.hiding = false;
-        let mut k = m.kind.takes(by);
+        let mut k = if m.kind == Kind::Dragon { m.dragon_takes(by) } else { m.kind.takes(by) };
         if m.frozen > 0 && !matches!(by, Some(Rune::Frost | Rune::Spirit)) { (k, m.frozen, m.thawed) = (k * 2.0, 0, THAW_FRAMES); } // the ice shatters
         if m.dazed > 0 { k *= 2.0; }
-        if by == Some(Rune::Fire) && k > 0.0 { m.burn = 60 + 20 * self.power[0] as u32; }
+        if by == Some(Rune::Fire) && k > 0.0 && dmg > 0 { m.burn = 60 + 20 * self.power[0] as u32; }
         if by == Some(Rune::Frost) && k > 0.0 {
             m.burn = 0;
             if m.thawed > 0 { self.pops.push(Pop { x: m.x + 1, y: m.y, text: "won't freeze yet".into(), col: C_LIGHT_CYAN, t: POP_FRAMES }); }
@@ -488,7 +513,8 @@ impl Crypt {
         if dmg > 0 && m.chant.take().is_some() { m.cd = 60; }
         let (text, col) = if k == 0.0 { ("immune".into(), C_DIM) } else if k < 1.0 { (format!("{dmg} resists"), C_DIM) } else if k > 1.0 { (format!("{dmg}!!"), C_YELLOW) } else { (dmg.to_string(), C_WHITE) };
         self.pops.push(Pop { x: m.x, y: m.y, text, col, t: POP_FRAMES });
-        if m.hp > 0 { self.sfx.push(Sfx::Hit); return; }
+        if self.monsters[i].kind == Kind::Hydra { self.behead(i, by); }
+        if self.monsters[i].hp > 0 { self.sfx.push(Sfx::Hit); return; }
         let art = self.pose(&self.monsters[i]);
         let at = self.stands(&self.monsters[i]);
         let m = self.monsters.remove(i);
@@ -519,6 +545,54 @@ impl Crypt {
             }
         }
         if self.rng.below(5) < 2 { self.items.push(Item { x: m.x, y: m.y, loot: Loot::Gold(5 * self.floor) }); }
+    }
+
+    /// Lightning all the way down the corridor at once. It knocks the loaded runes out of your hand.
+    fn storm_breath(&mut self, from: (i32, i32), d: (i32, i32)) {
+        let mut path = vec![from];
+        loop {
+            let p = path[path.len() - 1];
+            let p = (p.0 + d.0, p.1 + d.1);
+            if !self.map.open(p.0, p.1) || self.zone_at(p, Zone::Ice) { break; }
+            path.push(p);
+            if p == self.pos { break; }
+        }
+        self.sfx.push(Sfx::Laser);
+        if path.contains(&self.pos) && self.hit_player(4, from) {
+            self.loaded.clear();
+            self.cast_cd = SHOCK_FRAMES;
+            self.say("shocked! no spells for a moment");
+        }
+        path.reverse(); // drawn from low down at your end up to its jaws
+        self.bolts.push(Bolt { path, t: FX_FRAMES });
+    }
+
+    /// A hydra took a blow. A head without health comes off, and two grow from the stump unless
+    /// fire seals it. With no head and no open stump left it has no health either: it is dead.
+    fn behead(&mut self, i: usize, by: Option<Rune>) {
+        let m = &mut self.monsters[i];
+        let fire = by == Some(Rune::Fire) || m.burn > 0;
+        let sealed = fire && m.stumps > 0;
+        if fire { m.stumps = 0; }
+        let off = m.hp <= 0 && m.heads > 0;
+        if off {
+            m.heads -= 1;
+            m.raised = false;
+            if !fire { (m.stumps, m.regrow) = (m.stumps + 1, REGROW_FRAMES); }
+        }
+        if m.heads == 0 { m.hp = if m.stumps > 0 { m.max_hp } else { 0 }; } else if off { m.hp = m.max_hp; }
+        if off && !fire { self.say("a head comes off! burn the stump, quick"); } else if off || sealed { self.say("the fire seals the stump"); }
+    }
+
+    /// Two heads grow from each stump of a hydra that you did not burn in time.
+    fn regrow(&mut self, i: usize) {
+        let m = &mut self.monsters[i];
+        if m.stumps == 0 || m.frozen > 0 { return; }
+        m.regrow = m.regrow.saturating_sub(1);
+        if m.regrow > 0 { return; }
+        (m.heads, m.stumps, m.hp) = ((m.heads + 2 * m.stumps).min(MOST_HEADS as i32), 0, m.max_hp);
+        self.pops.push(Pop { x: m.x, y: m.y, text: "two more heads!".into(), col: C_GREEN, t: POP_FRAMES });
+        self.sfx.push(Sfx::Splat);
     }
 
     /// You take a blow. False if a ward soaked up all of it.
@@ -562,7 +636,7 @@ impl Crypt {
 
     /// Monster i's turn: hit you, shoot, chase, back off or wander.
     fn act(&mut self, i: usize) {
-        let (kind, x, y, dmg) = { let m = &self.monsters[i]; (m.kind, m.x, m.y, m.dmg) };
+        let (kind, x, y, mut dmg) = { let m = &self.monsters[i]; (m.kind, m.x, m.y, m.dmg) };
         let st = kind.stats();
         self.monsters[i].cd = st.speed;
         if self.monsters[i].frozen > 0 { return; }
@@ -573,9 +647,13 @@ impl Crypt {
             self.sfx.push(Sfx::Grab);
             self.say("the chest has teeth!");
         }
+        if kind == Kind::Hydra {
+            if self.monsters[i].heads == 0 { return; } // nothing to see or bite with
+            dmg += (self.monsters[i].heads - 3).max(0) / 2;
+        }
         let blind = self.zone_at((x, y), Zone::Steam);
         let m = &mut self.monsters[i];
-        if kind == Kind::Troll && m.burn == 0 { m.hp = (m.hp + 1).min(m.max_hp); }
+        if matches!(kind, Kind::Troll | Kind::Hydra) && m.burn == 0 { m.hp = (m.hp + 1).min(m.max_hp); }
         let (dx, dy) = (self.pos.0 - x, self.pos.1 - y);
         let dist = dx.abs() + dy.abs();
         if let Some(d) = self.monsters[i].charge {
@@ -602,12 +680,15 @@ impl Crypt {
             self.sfx.push(Sfx::Grab);
             return;
         }
-        // the dragon opens its jaws, then breathes a line of flames down the corridor: step aside
+        // the dragon opens its jaws, then breathes flames, ice or lightning down the corridor: step aside
         if let Some(d) = self.monsters[i].inhale.take() {
+            let element = self.monsters[i].element;
+            if element == Rune::Storm { self.storm_breath((x, y), d); } else {
             for k in 0..BREATH as u32 {
-                self.missiles.push(Missile { x, y, d, dmg: 2, mine: false, rune: Some(Rune::Fire), burst: false, web: false, cd: MISSILE_FRAMES * (1 + k) });
+                self.missiles.push(Missile { x, y, d, dmg: 2, mine: false, rune: Some(element), burst: false, web: false, cd: MISSILE_FRAMES * (1 + k) });
             }
             self.sfx.push(Sfx::Dive);
+            }
             (self.monsters[i].cd, self.monsters[i].breath) = (60, 14);
             return;
         }
@@ -694,7 +775,7 @@ impl Crypt {
             self.monsters[i].cd = 35;
             return;
         }
-        if kind == Kind::Dragon && dist <= 6 && !blind && self.clear_line((x, y)) && self.rng.below(2) == 0 {
+        if kind == Kind::Dragon && dist <= 8 && !blind && self.clear_line((x, y)) && self.rng.below(2) == 0 {
             let m = &mut self.monsters[i];
             (m.inhale, m.breath, m.cd) = (Some((dx.signum(), dy.signum())), 40, INHALE_FRAMES);
             self.sfx.push(Sfx::Pump);
@@ -990,14 +1071,16 @@ impl Crypt {
             if ms.burst { self.burst(&ms, (x, y)); } else if !self.blocks(t) { self.hit_monster(t, dmg, ms.rune); }
         } else {
             if (x, y) != self.pos { return false; }
-            if self.missiles.remove(i).web {
+            let ms = self.missiles.remove(i);
+            if ms.web {
                 if self.stuck + self.slippery > 0 { return true; }
                 self.stuck = WEB_FRAMES;
                 self.sfx.push(Sfx::Splat);
                 self.say("stuck in a web! cut it or burn it");
                 return true;
             }
-            self.hit_player(dmg, (x - d.0, y - d.1)); // it came from the square behind it
+            let hurt = self.hit_player(dmg, (x - d.0, y - d.1)); // it came from the square behind it
+            if hurt && ms.rune == Some(Rune::Frost) { self.chill = CHILL_FRAMES; self.say("chilled! your legs are slow"); }
         }
         true
     }
@@ -1031,7 +1114,12 @@ impl Crypt {
             Kind::Spider if m.raised => &SPIDER_UP,
             Kind::Minotaur if m.raised || m.charge.is_some() => &MINOTAUR_UP,
             Kind::Knight if m.raised => &KNIGHT_UP,
-            Kind::Dragon if m.raised || m.breath > 0 => &DRAGON_UP,
+            Kind::Dragon => match (m.element, m.raised || m.breath > 0) {
+                (Rune::Frost, up) => if up { &ICE_DRAGON_UP } else { &ICE_DRAGON },
+                (Rune::Storm, up) => if up { &STORM_DRAGON_UP } else { &STORM_DRAGON },
+                (_, up) => if up { &DRAGON_UP } else { &DRAGON },
+            },
+            Kind::Hydra => hydra(m.heads, m.stumps > 0),
             k => k.stats().art,
         }
     }
@@ -1067,7 +1155,7 @@ impl Crypt {
             if m.kind == Kind::Ghost && m.frozen == 0 && self.tick % 16 < 3 { continue; } // ghosts flicker
             let flash = if m.hurt > 0 { Some(C_RED) } else if m.frozen > 0 { Some(C_LIGHT_CYAN) } else if m.burn > 0 && self.tick % 8 < 4 { Some(C_ORANGE) }
                 else if m.raised && self.tick % 6 < 3 { Some(C_WHITE) } else { None };
-            let mark = if m.raised { Some(("/!\\", C_RED)) } else if m.inhale.is_some() { Some(("~ fire ~", C_ORANGE)) } else if m.dazed > 0 { Some(("* . *", C_YELLOW)) } else if m.kind == Kind::Knight && self.flanked(m) { Some(("open!", C_YELLOW)) } else if m.chant.is_some() { Some((if self.tick % 16 < 8 { "~ o ~" } else { "o ~ o" }, C_GREEN)) } else { None };
+            let mark = if m.raised { Some(("/!\\", C_RED)) } else if m.stumps > 0 { Some(("burn it!", if self.tick % 8 < 4 { C_ORANGE } else { C_YELLOW })) } else if m.inhale.is_some() { Some((match m.element { Rune::Frost => "~ ice ~", Rune::Storm => "~ storm ~", _ => "~ fire ~" }, m.element.look().2)) } else if m.dazed > 0 { Some(("* . *", C_YELLOW)) } else if m.kind == Kind::Knight && self.flanked(m) { Some(("open!", C_YELLOW)) } else if m.chant.is_some() { Some((if self.tick % 16 < 8 { "~ o ~" } else { "o ~ o" }, C_GREEN)) } else { None };
             let (x, y, lift) = self.stands(m);
             v.push(Sprite { x, y, art: self.pose(m), flash, lift, mark, gone: 0.0 });
         }
@@ -1099,8 +1187,8 @@ impl Crypt {
         if self.open_door(to) { self.step_cd = STEP_FRAMES; self.say("c shuts the door again"); self.spring(to); return; } // a held key does not rush you through
         if !self.map.open(to.0, to.1) || self.monster_at(to.0, to.1).is_some() || self.zone_at(to, Zone::Ice) { return; }
         self.pos = to;
+        self.step_cd = if self.chill > 0 { 2 * STEP_FRAMES } else { STEP_FRAMES };
         self.glide = (STEP_FRAMES, d);
-        self.step_cd = STEP_FRAMES;
         self.arrive();
     }
 
@@ -1171,6 +1259,7 @@ impl Crypt {
         self.dying.clear();
         (self.zones, self.fx, self.early) = (vec![], vec![], None);
         (self.bolts, self.pops, self.stuck, self.mends) = (vec![], vec![], 0, 0);
+        self.chill = 0;
         self.populate();
         self.sfx.push(Sfx::Warp);
         self.fade = FADE_FRAMES;
@@ -1353,6 +1442,7 @@ impl Game for Crypt {
         if self.tick % MP_EVERY == 0 { self.mp = (self.mp + 1).min(self.max_mp); }
         self.cloak = self.cloak.saturating_sub(1);
         self.cast_cd = self.cast_cd.saturating_sub(1);
+        self.chill = self.chill.saturating_sub(1);
         if self.stuck == 1 { self.slippery = 90; }
         (self.stuck, self.slippery) = (self.stuck.saturating_sub(1), self.slippery.saturating_sub(1));
         self.ward_left = self.ward_left.saturating_sub(1);
@@ -1391,6 +1481,7 @@ impl Game for Crypt {
                 m.hurt = 3;
                 if m.hp <= 0 { self.hit_monster(i, 0, Some(Rune::Fire)); self.pops.pop(); continue; }
             }
+            self.regrow(i);
             let m = &mut self.monsters[i];
             m.cd = m.cd.saturating_sub(1);
             let n = self.monsters.len();
@@ -1412,7 +1503,7 @@ impl Game for Crypt {
         let glow = |x: f32, y: f32, r: Rune| Glow { x: x + 0.5, y: y + 0.5, ramp: glow_of(r) };
         let glows = self.missiles.iter().filter_map(|m| Some(glow(m.at().0, m.at().1, m.rune?)))
             .chain(self.fx.iter().map(|f| glow(f.x as f32, f.y as f32, f.rune)))
-            .chain(self.monsters.iter().filter(|m| m.inhale.is_some()).map(|m| glow(m.x as f32, m.y as f32, Rune::Fire)))
+            .chain(self.monsters.iter().filter(|m| m.inhale.is_some()).map(|m| glow(m.x as f32, m.y as f32, m.element)))
             .chain(self.zones.iter().filter(|z| z.1 == Zone::Fire).map(|z| glow(z.0 .0 as f32, z.0 .1 as f32, Rune::Fire))).collect();
         let flicker = [1.0, 0.95, 1.03, 0.92, 1.0, 0.97][self.tick as usize / 4 % 6];
         draw_view(scr, &Scene { map: &self.map, eye: self.eye(), sprites: self.sprites(), glows, level: self.floor, flicker });
@@ -1539,11 +1630,12 @@ impl Game for Crypt {
         scr.put(w - right.len() as i32, 0, &right, C_TEXT);
         if let Some(m) = self.monsters.iter().find(|m| matches!(m.kind, Kind::Dragon | Kind::Lich) && (m.x - self.pos.0).abs() + (m.y - self.pos.1).abs() <= 7).filter(|_| !self.show_map && !self.show_book) {
             // the dragon's health, across the top
+            let col = if m.kind == Kind::Lich || m.element == Rune::Fire { C_RED } else { m.element.look().2 };
             let n = w / 3;
             let full = (m.hp.max(0) * n + m.max_hp - 1) / m.max_hp;
             let bar: String = (0..n).map(|k| if k < full { '█' } else { '░' }).collect();
-            scr.put(w / 2 - n / 2 - 7, 1, if m.kind == Kind::Lich { "  LICH" } else { "DRAGON" }, C_RED);
-            scr.put(w / 2 - n / 2, 1, &bar, C_RED);
+            scr.put(w / 2 - n / 2 - 7, 1, if m.kind == Kind::Lich { "  LICH" } else { "DRAGON" }, col);
+            scr.put(w / 2 - n / 2, 1, &bar, col);
         }
         if self.ward > 0 { scr.put(1, 1, &format!("ward {}", self.ward), C_PINK); }
         if self.cloak > 0 { scr.put(9, 1, "flame cloak", C_ORANGE); }
@@ -1642,6 +1734,49 @@ mod tests {
     }
 
     #[test]
+    fn dragons_breathe_fire_ice_or_lightning() {
+        let count = |e| (1..=60).filter(|&seed| {
+            let mut g = Crypt::new(60, 20, seed);
+            g.floor = DRAGON_FLOOR - 1;
+            g.descend();
+            g.monsters.iter().any(|m| m.element == e && m.kind == Kind::Dragon)
+        }).count();
+        let n = [count(Rune::Fire), count(Rune::Frost), count(Rune::Storm)];
+        assert!(n.iter().all(|k| *k >= 10), "about 20 of each: {n:?}");
+        // the breath goes all the way down a long corridor, hurts and slows you
+        let mut g = on(&["###", "#.#", "#.#", "#.#", "#.#", "#.#", "#.#", "#.#", "#.#", "#.#", "###"], 1, 9);
+        put(&mut g, Kind::Dragon, 1, 1);
+        g.monsters[0].element = Rune::Frost;
+        (g.monsters[0].inhale, g.monsters[0].cd) = (Some((0, 1)), 1);
+        g.update(&mut vec![]);
+        assert_eq!(g.missiles.iter().filter(|m| m.rune == Some(Rune::Frost)).count(), BREATH as usize);
+        for _ in 0..40 { g.update(&mut vec![]); }
+        assert!(g.hp < 20 && g.chill > 0);
+        g.key(Key::Down);
+        g.pos = (1, 8);
+        g.key(Key::Down);
+        assert_eq!(g.step_cd, 2 * STEP_FRAMES);
+        // what each shrugs off, and what hurts it most
+        use Rune::*;
+        for (e, by, k) in [(Fire, Some(Fire), 0.0), (Fire, Some(Frost), 2.0), (Frost, Some(Frost), 0.0), (Frost, Some(Fire), 2.0), (Storm, Some(Storm), 0.0), (Storm, None, 1.5), (Fire, None, 1.0)] {
+            assert_eq!(Monster { element: e, ..Monster::new(Kind::Dragon, 1, 1, 7) }.dragon_takes(by), k, "{e:?} {by:?}");
+        }
+        // lightning hits at once from afar, unless you step aside or a door is shut
+        for (door, aside) in [(false, false), (true, false), (false, true)] {
+            let mut g = on(&["####", "#.##", "#.##", "#.##", "#.##", "#.##", "#..#", "####"], 1, 6);
+            if door { g.map.set(1, 4, Cell::Door); }
+            put(&mut g, Kind::Dragon, 1, 1);
+            (g.monsters[0].element, g.monsters[0].inhale) = (Storm, Some((0, 1)));
+            g.loaded = vec![Fire];
+            if aside { g.pos = (2, 6); }
+            g.update(&mut vec![]);
+            assert!(g.missiles.is_empty() && !g.bolts.is_empty());
+            let hit = !door && !aside;
+            assert_eq!((g.hp < 20, g.loaded.is_empty(), g.cast_cd > 0), (hit, hit, hit), "door {door}, aside {aside}");
+        }
+    }
+
+    #[test]
     fn dragon_gets_a_square_dug_out_when_the_floor_has_no_room() {
         // every floor square is closer than 5 to the start: the wall at the corridor's end is dug out
         let mut g = on(&["########", "#.....##", "########"], 1, 1);
@@ -1704,7 +1839,7 @@ mod tests {
         assert!(g.score > 0);
     }
 
-    const ALL_KINDS: [Kind; 17] = [Kind::Rat, Kind::Bat, Kind::Skeleton, Kind::Slime, Kind::Slimelet, Kind::Archer, Kind::Spider, Kind::Ghost, Kind::Troll, Kind::Mage, Kind::Minotaur, Kind::Knight, Kind::Wraith, Kind::Necromancer, Kind::Mimic, Kind::Dragon, Kind::Lich];
+    const ALL_KINDS: [Kind; 18] = [Kind::Rat, Kind::Bat, Kind::Skeleton, Kind::Slime, Kind::Slimelet, Kind::Archer, Kind::Spider, Kind::Ghost, Kind::Troll, Kind::Mage, Kind::Minotaur, Kind::Knight, Kind::Wraith, Kind::Necromancer, Kind::Mimic, Kind::Dragon, Kind::Lich, Kind::Hydra];
 
     #[test]
     fn only_monsters_with_hands_open_doors() {
@@ -1818,6 +1953,58 @@ mod tests {
             }
         }
         assert!(n > 39 * 4 && doors > 39, "{n} traps, {doors} on doors");
+    }
+
+    #[test]
+    fn a_hydra_grows_two_heads_for_each_you_cut_unless_you_burn_the_stump() {
+        let fight = || {
+            let mut g = on(&["###", "#.#", "#.#", "#.#", "###"], 1, 3);
+            put(&mut g, Kind::Hydra, 1, 2);
+            g.monsters[0].cd = 9999; // it holds still
+            g
+        };
+        let cut = |g: &mut Crypt| { let n = g.monsters[0].heads; while g.monsters.first().is_some_and(|m| m.heads == n) { g.hit_monster(0, SWORD_DMG, None); } };
+        let wait = |g: &mut Crypt, n| for _ in 0..n { g.update(&mut vec![]); };
+        // steel alone: 3 heads, 2, 4, 3, 5 ... and never more than 7
+        let mut g = fight();
+        cut(&mut g);
+        assert_eq!((g.monsters[0].heads, g.monsters[0].stumps), (2, 1));
+        wait(&mut g, REGROW_FRAMES);
+        assert_eq!((g.monsters[0].heads, g.monsters[0].stumps), (4, 0));
+        for _ in 0..9 { cut(&mut g); wait(&mut g, REGROW_FRAMES); }
+        assert_eq!(g.monsters[0].heads, 7);
+        // even with its last head off it is not dead, and grows two
+        let mut g = fight();
+        for _ in 0..3 { cut(&mut g); }
+        g.hit_monster(0, 99, None);
+        assert_eq!((g.monsters.len(), g.monsters[0].heads), (1, 0));
+        wait(&mut g, REGROW_FRAMES);
+        assert_eq!(g.monsters[0].heads, 6);
+        // fire on an open stump seals it
+        let mut g = fight();
+        cut(&mut g);
+        g.hit_monster(0, 1, Some(Rune::Fire));
+        g.monsters[0].burn = 0; // or it would lose more heads to the flames
+        wait(&mut g, REGROW_FRAMES * 2);
+        assert_eq!((g.monsters[0].heads, g.monsters[0].stumps), (2, 0));
+        // and while it burns, no cut opens one
+        let mut g = fight();
+        g.hit_monster(0, 1, Some(Rune::Fire));
+        for _ in 0..3 { cut(&mut g); }
+        assert!(g.monsters.is_empty() && g.score > 0, "that is how to kill it");
+        // its last head off, the stump burnt: dead
+        let mut g = fight();
+        for _ in 0..3 { cut(&mut g); }
+        g.hit_monster(0, 1, Some(Rune::Fire));
+        assert!(g.monsters.is_empty());
+        // a wounded head heals by itself, unless it burns
+        for (fire, heals) in [(false, true), (true, false)] {
+            let mut g = fight();
+            g.pos = (1, 3);
+            (g.monsters[0].hp, g.monsters[0].burn) = (2, if fire { 100 } else { 0 });
+            g.act(0);
+            assert_eq!(g.monsters[0].hp > 2, heals);
+        }
     }
 
     #[test]
@@ -2216,7 +2403,7 @@ mod tests {
             return Some(if g.loaded == [Rune::Spirit, Rune::Spirit] { Key::Char(b'f') } else { rune(Rune::Spirit) });
         }
         if let Some(m) = near.iter().find(|m| (m.x, m.y) == next(g.dir)) {
-            let weak = m.kind.takes(None) < 1.0 || m.kind == Kind::Knight;
+            let weak = m.kind.takes(None) < 1.0 || m.kind == Kind::Knight || (m.kind == Kind::Hydra && m.burn == 0);
             if weak && g.mp >= 3 && g.cast_cd == 0 { return Some(if g.loaded == [Rune::Fire] { Key::Char(b'f') } else { rune(Rune::Fire) }); }
             return (g.swing == 0).then_some(Key::Char(b' '));
         }
@@ -2376,6 +2563,21 @@ mod tests {
         let mut g = on(&HALL, 5, 5);
         g.fade = FADE_FRAMES / 2;
         v.push(("fade".into(), g));
+        // the ice and storm dragons: at rest, about to breathe, and the breath on its way
+        for (n, element) in (0..3).flat_map(|n| [(n, Rune::Frost), (n, Rune::Storm)]) {
+            let mut g = on(&HALL, 5, 7);
+            put(&mut g, Kind::Dragon, 5, if n == 0 { 6 } else { 4 });
+            (g.monsters[0].element, g.monsters[0].cd) = (element, 99);
+            if n > 0 { (g.monsters[0].inhale, g.monsters[0].breath) = (Some((0, 1)), 9); }
+            if n == 2 { g.monsters[0].cd = 1; for _ in 0..if element == Rune::Storm { 3 } else { 7 } { g.update(&mut vec![]); } }
+            v.push((format!("{}{n}", element.look().0), g));
+        }
+        // hydras with more and more heads, and one with an open stump
+        for (n, heads, stumps) in [(0, 1, 0), (1, 2, 1), (2, 5, 0), (3, 7, 0), (4, 0, 1)] {
+            let mut g = on(&HALL, 5, 7);
+            for (x, y) in [(5, 6), (7, 4)] { put(&mut g, Kind::Hydra, x, y); let m = g.monsters.last_mut().unwrap(); (m.heads, m.stumps, m.regrow) = (heads, stumps, 9); }
+            v.push((format!("hydra{n}"), g));
+        }
         // doors: ahead, from farther off, beside you, open ahead, and in the doorway
         for (n, (x, y)) in [(0, (5, 4)), (1, (5, 6)), (2, (9, 5)), (3, (5, 4)), (4, (5, 3)), (5, (5, 4))] {
             let mut g = on(&["###########", "#.........#", "#.........#", "#####+#####", "#.........#", "#.........+", "#.........#", "#.........#", "###########"], x, y);

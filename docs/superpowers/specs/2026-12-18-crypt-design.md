@@ -134,7 +134,7 @@ known small map draws the expected wall characters.
   Movement is still square by square, facing one of 4 directions.
 - Magic: 4 runes, 14 spells of one or two runes, a spell book page, altars that
   raise a rune for gold.
-- 17 monster kinds that come in squads, show a raised blow before they strike, and
+- 18 monster kinds that come in squads, show a raised blow before they strike, and
   walk round walls. The lich king on floor 10 seals the stairs; after it, play is endless.
 - Each floor hides a guarded treasure. Hunters come if you stay on a floor too long.
 - `cargo test crypt_balance -- --ignored --nocapture` lets a bot play 80 runs, for tuning.
@@ -151,3 +151,9 @@ known small map draws the expected wall characters.
   on your trail. The only sign is a slab a shade too dark with chipped corners, seen from about 2
   steps. A trap goes off once, under you only; a sword blow from a step away breaks it.
   One door in three is rigged the same way: its ring is dull iron, not gold.
+- Hydra, from floor 6: 3 heads, each with its own health. A head cut off leaves a stump, and after
+  about 2 seconds two heads grow from it, up to 7 in all. Fire on the stump, or a cut while the
+  hydra burns, seals it. It heals when it does not burn, and dies with no head and no open stump.
+- Dragons come in three kinds, one third each, and none is hurt by its own element. All breathe
+  down the whole corridor. Red: fire; weak to frost. Blue: ice, which slows your steps; weak to
+  fire. Yellow: lightning, which hits at once and stops your spells for a moment; weak to steel.
