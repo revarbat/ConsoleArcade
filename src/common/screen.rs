@@ -35,6 +35,16 @@ pub fn basic_color(c: u8) -> u8 {
         C_BLUE => 94,
         C_WHITE => 97,
         C_DIM => 90,
+        // the rest of the colour cube: on or off for each of red, green and blue
+        16..=231 => {
+            let c = c - 16;
+            let (r, g, b) = (c / 36, c / 6 % 6, c % 6);
+            let top = r.max(g).max(b);
+            let on = |v: u8| (v * 5 > top * 3) as u8;
+            let n = on(r) + 2 * on(g) + 4 * on(b);
+            match (n, top) { (0, _) => 90, (7, 0..=2) => 90, (7, _) => 37, (_, 5) => 90 + n, _ => 30 + n }
+        }
+        232..=241 => 90,
         _ => 37,
     }
 }
@@ -102,6 +112,8 @@ impl Screen {
             }
         };
         let (cw, ch) = (9.0, 18.0);
+        // blocks are drawn as plain rectangles, the way a terminal shows them
+        let shade = |c: char| match c { '░' => 0.25, '▒' => 0.5, '▓' => 0.75, '█' => 1.0, _ => 0.0 };
         let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n\
             <rect width=\"100%\" height=\"100%\" rx=\"6\" fill=\"#0c0c0c\"/>\n\
             <g font-family=\"Menlo, Consolas, 'DejaVu Sans Mono', monospace\" font-size=\"15\" xml:space=\"preserve\">\n",
@@ -109,11 +121,14 @@ impl Screen {
         for (r, row) in self.cells.chunks(self.w).enumerate() {
             let mut x = 0;
             while x < row.len() {
-                let col = row[x].1;
-                let end = (x..row.len()).find(|&k| row[k].1 != col).unwrap_or(row.len());
+                let (col, dark) = (row[x].1, shade(row[x].0));
+                let end = (x..row.len()).find(|&k| row[k].1 != col || shade(row[k].0) != dark).unwrap_or(row.len());
                 let run: String = row[x..end].iter().map(|c| c.0).collect();
-                if !run.trim().is_empty() {
-                    let (cr, cg, cb) = rgb(col);
+                let (cr, cg, cb) = rgb(col);
+                if dark > 0.0 {
+                    out += &format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{ch}\" fill=\"#{cr:02x}{cg:02x}{cb:02x}\" fill-opacity=\"{dark}\" shape-rendering=\"crispEdges\"/>\n",
+                        8.0 + x as f32 * cw, 8.0 + r as f32 * ch, (end - x) as f32 * cw);
+                } else if !run.trim().is_empty() {
                     let text = run.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
                     out += &format!("<text x=\"{}\" y=\"{}\" fill=\"#{cr:02x}{cg:02x}{cb:02x}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{text}</text>\n",
                         8.0 + x as f32 * cw, 8.0 + (r as f32 + 0.8) * ch, (end - x) as f32 * cw);

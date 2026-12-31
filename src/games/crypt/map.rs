@@ -10,15 +10,71 @@ pub struct Map {
     cells: Vec<Cell>,
     /// Squares the player has seen (for the map overlay).
     pub seen: Vec<bool>,
+    /// Wall torches: the open square and the side of it the torch hangs on.
+    pub torches: Vec<((i32, i32), (i32, i32))>,
+    /// Torchlight on each square, 0..1.
+    light: Vec<f32>,
 }
 
+/// How far torchlight reaches, in steps.
+const REACH: f32 = 5.0;
+
 impl Map {
-    pub fn new(w: i32, h: i32) -> Map { Map { w, h, cells: vec![Cell::Wall; (w * h) as usize], seen: vec![false; (w * h) as usize] } }
+    pub fn new(w: i32, h: i32) -> Map { Map { w, h, cells: vec![Cell::Wall; (w * h) as usize], seen: vec![false; (w * h) as usize], torches: vec![], light: vec![0.0; (w * h) as usize] } }
     pub fn inside(&self, x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < self.w && y < self.h }
     /// Outside the map is wall.
     pub fn get(&self, x: i32, y: i32) -> Cell { if self.inside(x, y) { self.cells[(y * self.w + x) as usize] } else { Cell::Wall } }
     pub fn set(&mut self, x: i32, y: i32, c: Cell) { if self.inside(x, y) { self.cells[(y * self.w + x) as usize] = c; } }
     pub fn open(&self, x: i32, y: i32) -> bool { self.get(x, y) != Cell::Wall }
+
+    /// Steps to walk to p from every square; u32::MAX where there is no way.
+    pub fn steps_to(&self, p: (i32, i32)) -> Vec<u32> {
+        let mut steps = vec![u32::MAX; self.cells.len()];
+        let mut todo = std::collections::VecDeque::from([(p, 0)]);
+        while let Some(((x, y), n)) = todo.pop_front() {
+            if !self.open(x, y) || steps[(y * self.w + x) as usize] <= n { continue; }
+            steps[(y * self.w + x) as usize] = n;
+            todo.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)].map(|q| (q, n + 1)));
+        }
+        steps
+    }
+
+    /// Hangs a torch on the wall `d` of the open square p. Its light spreads over open squares.
+    pub fn hang(&mut self, p: (i32, i32), d: (i32, i32)) {
+        self.torches.push((p, d));
+        let mut steps = vec![f32::MAX; self.light.len()];
+        let mut todo = std::collections::VecDeque::from([(p, 0.0)]);
+        while let Some(((x, y), n)) = todo.pop_front() {
+            let i = (y * self.w + x) as usize;
+            if n >= REACH || !self.open(x, y) || steps[i] <= n { continue; }
+            steps[i] = n;
+            self.light[i] = (self.light[i] + (1.0 - n / REACH).powi(2)).min(1.0);
+            todo.extend([(1, 0), (-1, 0), (0, 1), (0, -1)].map(|d| ((x + d.0, y + d.1), n + 1.0)));
+        }
+    }
+
+    /// No wall on the straight way between two spots close to each other.
+    pub fn sees(&self, a: (f32, f32), b: (f32, f32)) -> bool {
+        (1..8).all(|k| {
+            let t = k as f32 / 8.0;
+            self.open((a.0 + (b.0 - a.0) * t).floor() as i32, (a.1 + (b.1 - a.1) * t).floor() as i32)
+        })
+    }
+
+    /// Torchlight at a spot, blended from the open squares around it.
+    pub fn light_at(&self, x: f32, y: f32) -> f32 {
+        let (gx, gy) = (x - 0.5, y - 0.5);
+        let (x0, y0) = (gx.floor(), gy.floor());
+        let (mut sum, mut all) = (0.0, 0.0001);
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let (cx, cy) = (x0 as i32 + dx, y0 as i32 + dy);
+            if !self.open(cx, cy) { continue; }
+            let k = (1.0 - (gx - cx as f32).abs()) * (1.0 - (gy - cy as f32).abs());
+            sum += k * self.light[(cy * self.w + cx) as usize];
+            all += k;
+        }
+        sum / all
+    }
 }
 
 const CW: i32 = 10; // each of the 3x3 grid cells holds one room
@@ -59,6 +115,13 @@ pub fn generate(rng: &mut Rng) -> (Map, (i32, i32)) {
     let s = rng.below(9);
     let t = (s + 1 + rng.below(8)) % 9;
     m.set(centers[t].0, centers[t].1, Cell::Stairs);
+    // torches: tries all over the floor, not too close together
+    for _ in 0..400 {
+        let p = (rng.below(m.w as usize) as i32, rng.below(m.h as usize) as i32);
+        let d = [(1, 0), (-1, 0), (0, 1), (0, -1)][rng.below(4)];
+        let near = |t: &((i32, i32), (i32, i32))| (t.0 .0 - p.0).abs() + (t.0 .1 - p.1).abs() < 9;
+        if m.get(p.0, p.1) == Cell::Floor && !m.open(p.0 + d.0, p.1 + d.1) && !m.torches.iter().any(near) { m.hang(p, d); }
+    }
     (m, centers[s])
 }
 
@@ -111,6 +174,17 @@ mod tests {
                 }
             }
             assert_eq!(stairs, 1, "seed {}", seed);
+            assert!(m.torches.len() >= 3 && m.torches.iter().all(|&(p, d)| m.open(p.0, p.1) && !m.open(p.0 + d.0, p.1 + d.1)), "torches hang on walls");
         }
+    }
+
+    #[test]
+    fn torchlight_fades_and_stops_at_walls() {
+        let mut m = Map::new(9, 3);
+        for x in [1, 2, 3, 4, 6, 7] { m.set(x, 1, Cell::Floor); }
+        m.hang((1, 1), (0, -1));
+        let l = |x: f32| m.light_at(x + 0.5, 1.5);
+        assert!(l(1.0) > l(2.0) && l(2.0) > l(4.0) && l(4.0) > 0.0);
+        assert_eq!(l(6.0), 0.0, "behind a wall");
     }
 }

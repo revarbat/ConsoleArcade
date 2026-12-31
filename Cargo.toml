@@ -12,3 +12,7 @@ rodio = { version = "0.23.0", default-features = false, features = ["playback"],
 # Without them: cargo run --release --no-default-features   (terminal bell instead)
 default = ["sound"]
 sound = ["dep:rodio"]
+
+# The Crypt tests draw thousands of frames: a little optimizing makes them 10 times faster.
+[profile.test]
+opt-level = 1

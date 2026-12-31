@@ -127,3 +127,14 @@ known small map draws the expected wall characters.
 - The text art for walls and monsters, and colours.
 - Which `Sfx` fits each event.
 - How the map overlay looks.
+
+## Changes, 2026-12-30
+
+- The view now casts one ray per screen column, so turning is a true camera swing.
+  Movement is still square by square, facing one of 4 directions.
+- Magic: 4 runes, 14 spells of one or two runes, a spell book page, altars that
+  raise a rune for gold.
+- 17 monster kinds that come in squads, show a raised blow before they strike, and
+  walk round walls. The lich king on floor 10 seals the stairs; after it, play is endless.
+- Each floor hides a guarded treasure. Hunters come if you stay on a floor too long.
+- `cargo test crypt_balance -- --ignored --nocapture` lets a bot play 80 runs, for tuning.
