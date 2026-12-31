@@ -364,7 +364,7 @@ impl Crypt {
         // the floor's treasure, under guard at the far end: the longest walk from both you and the stairs
         let all = || (0..self.map.h).flat_map(|y| (0..self.map.w).map(move |x| (x, y)));
         if let Some(stairs) = self.stairs {
-            let (a, b) = (self.map.steps_to(self.pos), self.map.steps_to(stairs));
+            let (a, b) = (self.map.steps_to(self.pos, true), self.map.steps_to(stairs, true));
             let far = |p: &(i32, i32)| { let i = (p.1 * self.map.w + p.0) as usize; a[i].min(b[i]) };
             if let Some((x, y)) = all().filter(|&p| self.vacant(p, 5) && !self.items.iter().any(|it| (it.x, it.y) == p)).max_by_key(far) {
                 self.items.push(Item { x, y, loot: if self.floor % 2 == 1 { Loot::Crystal } else { Loot::Heart } });
@@ -713,9 +713,19 @@ impl Crypt {
             Some(i) => if !self.blocks(i) { self.hit_monster(i, SWORD_DMG, None) },
             None => {
                 let p = (self.pos.0 + f.0, self.pos.1 + f.1);
-                if self.map.open(p.0, p.1) { self.sfx.push(Sfx::Thrust); } else if !self.break_door(p) { self.sfx.push(Sfx::Hit); }
+                if self.map.open(p.0, p.1) { self.sfx.push(Sfx::Thrust); } else if !self.open_door(p) && !self.break_door(p) { self.sfx.push(Sfx::Hit); }
             }
         }
+    }
+
+    /// Opens the door at p, if there is a shut one. Monsters can't, so it holds in what is behind it.
+    fn open_door(&mut self, p: (i32, i32)) -> bool {
+        if !self.map.open_door(p) { return false; }
+        self.paths = (vec![], (-1, -1)); // there are new ways to walk
+        self.step_cd = STEP_FRAMES; // a held key does not rush you through
+        self.sfx.push(Sfx::Step1);
+        self.look();
+        true
     }
 
     /// Breaks the secret door at p, if there is one. The prize lies at the far end, one time in three under guard.
@@ -1010,6 +1020,7 @@ impl Crypt {
     fn walk(&mut self, d: (i32, i32)) {
         if self.stuck > 0 { return; }
         let to = (self.pos.0 + d.0, self.pos.1 + d.1);
+        if self.open_door(to) { return; }
         if !self.map.open(to.0, to.1) || self.monster_at(to.0, to.1).is_some() || self.zone_at(to, Zone::Ice) { return; }
         self.pos = to;
         self.glide = (STEP_FRAMES, d);
@@ -1186,7 +1197,7 @@ impl Crypt {
                 if !self.map.seen[(y * self.map.w + x) as usize] { continue; }
                 let sy = oy + y;
                 if sy < 1 || sy > scr.h as i32 - 2 { continue; }
-                let (s, col) = match self.map.get(x, y) { Cell::Wall => ("##", 244), Cell::Floor => (". ", C_DIM), Cell::Stairs => ("= ", C_GOLD) };
+                let (s, col) = match self.map.get(x, y) { Cell::Wall => ("##", 244), Cell::Floor => (". ", C_DIM), Cell::Stairs => ("= ", C_GOLD), Cell::Door => ("[]", C_ORANGE) };
                 scr.put(ox + x * 2, sy, s, col);
             }
         }
@@ -1278,7 +1289,7 @@ impl Game for Crypt {
         if let Some(k) = self.early.take() { self.key(k); } // goes back to waiting if it is still too early
         self.fly();
         self.smoulder();
-        if self.paths.1 != self.pos { self.paths = (self.map.steps_to(self.pos), self.pos); }
+        if self.paths.1 != self.pos { self.paths = (self.map.steps_to(self.pos, false), self.pos); }
         self.stay += 1;
         if self.end_in > 0 { self.end_in -= 1; self.show_end = self.end_in == 0; }
         self.fade = self.fade.saturating_sub(1);
@@ -1497,13 +1508,13 @@ pub fn screenshot() -> Box<dyn Game> {
 mod tests {
     use super::*;
 
-    /// A game on a hand-drawn map: # wall, . floor, > stairs. Starts at (x, y) facing north.
+    /// A game on a hand-drawn map: # wall, . floor, > stairs, + door. Starts at (x, y) facing north.
     pub fn on(rows: &[&str], x: i32, y: i32) -> Crypt {
         let mut g = Crypt::new(60, 20, 1);
         g.map = Map::new(rows[0].len() as i32, rows.len() as i32);
         for (yy, r) in rows.iter().enumerate() {
             for (xx, c) in r.chars().enumerate() {
-                g.map.set(xx as i32, yy as i32, match c { '#' => Cell::Wall, '>' => Cell::Stairs, _ => Cell::Floor });
+                g.map.set(xx as i32, yy as i32, match c { '#' => Cell::Wall, '>' => Cell::Stairs, '+' => Cell::Door, _ => Cell::Floor });
             }
         }
         (g.pos, g.dir) = ((x, y), Dir::N);
@@ -1596,6 +1607,24 @@ mod tests {
         g.key(Key::Char(b' '));
         assert!(g.monsters.is_empty(), "one hit kills a rat");
         assert!(g.score > 0);
+    }
+
+    #[test]
+    fn a_door_holds_monsters_until_you_open_it() {
+        let mut g = on(&["###", "#.#", "#.#", "#+#", "#.#", "###"], 1, 4);
+        put(&mut g, Kind::Skeleton, 1, 1);
+        for _ in 0..200 { g.update(&mut vec![]); }
+        assert!(g.monsters[0].y < 3 && g.hp == 20 && !g.clear_line((1, 1)), "shut in");
+        g.key(Key::Up);
+        assert_eq!((g.pos, g.map.get(1, 3)), ((1, 4), Cell::Floor), "the first step opens it");
+        for _ in 0..200 { g.update(&mut vec![]); }
+        assert!(g.hp < 20, "out it comes");
+        let mut g = on(&["###", "#.#", "#+#", "#.#", "###"], 1, 3);
+        g.key(Key::Char(b' '));
+        assert!(g.map.open(1, 2), "the sword opens it too");
+        for _ in 0..STEP_FRAMES + 1 { g.update(&mut vec![]); }
+        g.key(Key::Up);
+        assert_eq!(g.pos, (1, 2));
     }
 
     #[test]
@@ -1953,7 +1982,7 @@ mod tests {
         let face = |d: Dir| if g.dir.right() == d { Key::Right } else { Key::Left };
         let go = |d: Dir| if d == g.dir { Key::Up } else if d == g.dir.left() { Key::Char(b'A') } else if d == g.dir.right() { Key::Char(b'D') } else { Key::Down };
         let next = |d: Dir| (g.pos.0 + d.step().0, g.pos.1 + d.step().1);
-        let free = |p: (i32, i32)| g.map.open(p.0, p.1) && g.monster_at(p.0, p.1).is_none() && !g.zone_at(p, Zone::Fire);
+        let free = |p: (i32, i32)| (g.map.open(p.0, p.1) || g.map.get(p.0, p.1) == Cell::Door) && g.monster_at(p.0, p.1).is_none() && !g.zone_at(p, Zone::Fire);
         let near: Vec<&Monster> = g.monsters.iter().filter(|m| !m.hiding && (m.x - g.pos.0).abs() + (m.y - g.pos.1).abs() == 1).collect();
         // sidestep what is about to land
         if g.stuck == 0 && near.iter().any(|m| m.raised && m.cd < 8 && m.dmg > 2) {
@@ -1982,12 +2011,12 @@ mod tests {
         if g.mp < 6 && g.stay < HUNT_AFTER { return None; }
         if g.altar == Some(g.pos) && g.gold >= g.price() && g.power[g.offered() as usize] < 3 { return Some(Key::Char(b'>')); }
         let lich = g.monsters.iter().find(|m| m.kind == Kind::Lich).map(|m| (m.x, m.y));
-        let from = g.map.steps_to(g.pos);
+        let from = g.map.steps_to(g.pos, true);
         let steps = |p: &(i32, i32)| from[(p.1 * g.map.w + p.0) as usize];
         let want = g.items.iter().map(|it| (it.x, it.y)).chain(g.altar.filter(|_| g.gold >= g.price() && g.power[0] < 3)).min_by_key(steps);
         let to = want.filter(|_| g.stay < HUNT_AFTER * 2).or(lich).or(g.stairs)?;
         if to == g.pos { return Some(Key::Char(b'>')); }
-        let back = g.map.steps_to(to);
+        let back = g.map.steps_to(to, true);
         let d = DIRS.into_iter().filter(|&d| free(next(d))).min_by_key(|&d| { let p = next(d); back[(p.1 * g.map.w + p.0) as usize] })?;
         Some(if d == g.dir { Key::Up } else if d == g.dir.right().right() { Key::Right } else { face(d) })
     }
@@ -2125,6 +2154,14 @@ mod tests {
         let mut g = on(&HALL, 5, 5);
         g.fade = FADE_FRAMES / 2;
         v.push(("fade".into(), g));
+        // doors: ahead, from farther off, beside you, open ahead, and in the doorway
+        for (n, (x, y)) in [(0, (5, 4)), (1, (5, 6)), (2, (9, 5)), (3, (5, 4)), (4, (5, 3))] {
+            let mut g = on(&["###########", "#.........#", "#.........#", "#####+#####", "#.........#", "#.........+", "#.........#", "#.........#", "###########"], x, y);
+            put(&mut g, Kind::Troll, 6, 1);
+            g.monsters[0].cd = 999;
+            if n > 2 { g.map.open_door((5, 3)); }
+            v.push((format!("door{n}"), g));
+        }
         // a secret door ahead, one on your left, and the first one as it falls
         for (n, (x, y), dir) in [(0, (5, 1), Dir::N), (1, (5, 2), Dir::N), (2, (1, 4), Dir::N), (3, (5, 1), Dir::N), (4, (5, 1), Dir::N)] {
             let mut g = on(&["###########", "###########", "###########", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#", "###########"], x, y + 2);

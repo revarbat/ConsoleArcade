@@ -236,12 +236,29 @@ fn crack(u: f32, v: f32, du: f32, dv: f32) -> Option<bool> {
     (top.abs() <= dv / 2.0 && side < 0.0).then_some(false)
 }
 
+/// A wooden door in a stone frame, with iron bands and a ring to pull. `fine` as for on_wall.
+fn door(hit: &Hit, v: f32, fine: bool) -> Option<(char, u8)> {
+    let u = hit.u.fract() - 0.5;
+    if u.abs() > 0.4 || v < 0.12 { return None; }
+    let fade = |c: u8| dim(c, (hit.z - 2.5).clamp(0.0, 2.0) as u8);
+    if u.abs() > 0.36 || v < 0.17 { return Some((' ', 0)); } // the gap round it
+    if ((u - 0.25) / 0.06).powi(2) + ((v - 0.56) / 0.05).powi(2) < 1.0 { return Some(('▓', fade(178))); }
+    if [0.3, 0.8].iter().any(|b| (v - b).abs() < 0.035) { return Some(('▓', fade(242))); }
+    let plank = (u + 0.36) / 0.144;
+    if fine && plank.fract() < 0.12 { return Some(('░', fade(94))); }
+    Some((if plank as i32 % 2 == 0 { '▓' } else { '▒' }, fade(94)))
+}
+
 /// One screen cell of a stone wall, `v` = 0..1 down from the ceiling; `du` and `dv` are the
 /// size of the cell in squares along the wall and in wall heights.
 fn stone(sc: &Scene, hit: &Hit, v: f32, du: f32, dv: f32) -> (char, u8) {
     let ew = if hit.plane & 0x4000 == 0 { -0.08 } else { 0.0 }; // walls facing east and west get less light
     let tone = |up: f32, id: u32| sc.tone(hit.at.0, hit.at.1, hit.z, ew + up, id);
-    if sc.map.secret_door(hit.cell) {
+    // a shut door ahead, or an open one back against the wall of its doorway
+    let sq = (hit.at.0.floor() as i32, hit.at.1.floor() as i32);
+    if sc.map.get(hit.cell.0, hit.cell.1) == Cell::Door || (hit.plane & 1 == 0 && sc.map.opened.contains(&sq)) {
+        if let Some(cell) = door(hit, v, du < 0.09 && dv < 0.06) { return cell; }
+    } else if sc.map.secret_door(hit.cell) {
         if let Some(black) = crack(hit.u.fract(), v, du, dv).filter(|_| hit.z < CRACK_FAR) { return if black { (' ', 0) } else { ('░', tone(-0.12, 0)) }; }
     } else if let Some(cell) = on_wall(sc, hit, v, du < 0.09 && dv < 0.06) { return cell; }
     // fewer, bigger courses when the wall is small on the screen: a course needs 3 rows to read

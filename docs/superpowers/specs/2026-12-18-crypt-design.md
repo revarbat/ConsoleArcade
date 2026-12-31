@@ -142,3 +142,5 @@ known small map draws the expected wall characters.
   and only the sword opens one (the user's pick, over walking in or a search key). Behind it is a
   small room with a prize, sometimes a guard, and about half the time a second door to another
   place. Stairs, runes and altars are never hidden there.
+- Doors: 1 to 3 on a floor, where a corridor meets a room. A step or a sword blow opens one, for
+  good. A shut door stops sight, missiles and all monsters but ghosts.
