@@ -1,6 +1,6 @@
 //! Runs the real program in a pretend terminal (made by `script`), and types at it.
 #![cfg(unix)]
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
@@ -15,7 +15,7 @@ fn home(name: &str) -> PathBuf {
     dir
 }
 
-/// Runs a shell command in a w x h terminal, typing one piece of `keys` every 0.2 seconds.
+/// Runs a shell command in a w x h terminal. Once the first frame is on the screen, types one piece of `keys` every 0.2 seconds.
 /// What came out on the screen, with "exit N" as the last line.
 fn terminal(name: &str, (w, h): (u32, u32), env: &[(&str, &str)], cmd: &str, keys: &[&str]) -> String {
     let cmd = format!("stty cols {w} rows {h}; {cmd}; echo \"exit $?\"");
@@ -27,17 +27,24 @@ fn terminal(name: &str, (w, h): (u32, u32), env: &[(&str, &str)], cmd: &str, key
     let mut child = script.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("the script command");
     let mut stdin = child.stdin.take().unwrap();
     let keys: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+    let (on_screen, ready) = std::sync::mpsc::channel();
     let typist = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(600));
+        let _ = ready.recv(); // earlier, the terminal itself would take a Ctrl-C
         for k in keys {
             if stdin.write_all(k.as_bytes()).and_then(|_| stdin.flush()).is_err() { return; } // it has quit
             std::thread::sleep(Duration::from_millis(200));
         }
     });
-    let out = child.wait_with_output().unwrap();
+    let (mut stdout, mut out, mut buf) = (child.stdout.take().unwrap(), vec![], [0; 4096]);
+    while let Ok(n @ 1..) = stdout.read(&mut buf) {
+        out.extend(&buf[..n]);
+        if String::from_utf8_lossy(&out[..out.len().min(9999)]).contains("\x1b[H") { let _ = on_screen.send(()); }
+    }
+    drop(on_screen);
+    child.wait().unwrap();
     typist.join().unwrap();
     let _ = std::fs::remove_dir_all(home);
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[test]
@@ -61,7 +68,7 @@ fn follows_the_window_size() {
     let small = terminal("small", (40, 10), &[], "$ARCADE", &["x", "q"]);
     assert!(small.contains("Window too small") && small.contains("now 40x10") && small.trim_end().ends_with("exit 0"));
     // it grows while a game is on
-    let grow = terminal("grow", (80, 24), &[], "(sleep 1.5; stty cols 100 rows 30 < /dev/tty) & $ARCADE", &[" ", " ", " ", " ", " ", " ", " ", " ", " ", "\x03"]);
+    let grow = terminal("grow", (80, 24), &[], "(sleep 1.5; stty cols 100 rows 30 < /dev/tty) & $ARCADE", &[" ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", " ", "\x03"]);
     let rows = |s: &str| s.split("\x1b[H").map(|frame| frame.matches("\r\n").count()).max().unwrap();
     assert!(rows(&grow) >= 29, "frames of 30 rows: {}", rows(&grow));
 }

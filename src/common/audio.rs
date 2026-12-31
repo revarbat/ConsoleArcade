@@ -122,7 +122,7 @@ pub fn play(audio: &Option<Audio>, sfx: &[Sfx]) -> bool {
 #[cfg(feature = "sound")]
 mod device {
     use super::{synth, Sfx, ALL};
-    use rodio::{buffer::SamplesBuffer, DeviceSinkBuilder, MixerDeviceSink};
+    use rodio::{buffer::SamplesBuffer, cpal::BufferSize, DeviceSinkBuilder, MixerDeviceSink};
     use std::num::NonZero;
 
     const RATE: u32 = 22_050;
@@ -133,7 +133,9 @@ mod device {
         /// None when there is no sound device, or NO_SOUND is set.
         pub fn new() -> Option<Audio> {
             if std::env::var_os("NO_SOUND").is_some_and(|v| !v.is_empty()) { return None; }
-            let mut sink = DeviceSinkBuilder::open_default_sink().ok()?;
+            // rodio asks for 50 ms blocks. Some devices (AirPods with their microphone on) refuse: let those pick.
+            let own_size = |_| DeviceSinkBuilder::from_default_device()?.with_buffer_size(BufferSize::Default).open_stream();
+            let mut sink = DeviceSinkBuilder::open_default_sink().or_else(own_size).ok()?;
             sink.log_on_drop(false); // it would print over the game screen on quit
             let (one, rate) = (NonZero::new(1).unwrap(), NonZero::new(RATE).unwrap());
             let sounds = ALL.iter().map(|&s| SamplesBuffer::new(one, rate, synth(s, RATE as f32))).collect();
