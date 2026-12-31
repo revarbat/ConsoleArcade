@@ -15,6 +15,7 @@ for b in $bins; do "$b" --list --include-ignored 2>/dev/null | sed -n "s|\(.*\):
     xargs -P 8 -L 1 sh -c '"$0" --exact "$1" --include-ignored > "$SHOTS/$1.log" 2>&1 || { echo "FAILED $1"; cat "$SHOTS/$1.log"; exit 1; }'
 llvm-profdata merge -sparse "$out"/run/*.profraw -o "$out/all.profdata"
 args=("$(echo "$bins" | head -1)" -object "$out/build/debug/console-arcade" -instr-profile="$out/all.profdata" '--ignore-filename-regex=(registry|rustc|library|tests/)')
-llvm-cov report "${args[@]}" | awk 'NR == 1 || /\.rs|TOTAL/ { print $1, (NR == 1 ? "Lines Missed Cover" : $8 " " $9 " " $10) }' | column -t
+llvm-cov report "${args[@]}" | awk 'NR == 1 || /\.rs|TOTAL/ { print $1, (NR == 1 ? "Lines Missed Cover" : $8 " " $9 " " $10) }' | column -t | tee "$out/table.txt"
 llvm-cov show "${args[@]}" --show-instantiations=false > "$out/lines.txt"
 ! awk '/^\/.*:$/ { file = $0 } /^ *[0-9]+\| *0\|/ { print file $0 }' "$out/lines.txt" | grep .
+grep -q "^TOTAL.* 0 *100.00%" "$out/table.txt" # also counts one-line closures that never ran

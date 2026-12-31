@@ -2589,12 +2589,15 @@ mod tests {
             for (x, y) in [(5, 6), (7, 4)] { put(&mut g, Kind::Hydra, x, y); let m = g.monsters.last_mut().unwrap(); (m.heads, m.stumps, m.regrow) = (heads, stumps, 9); }
             v.push((format!("hydra{n}"), g));
         }
-        // doors: ahead, from farther off, beside you, open ahead, and in the doorway
-        for (n, (x, y)) in [(0, (5, 4)), (1, (5, 6)), (2, (9, 5)), (3, (5, 4)), (4, (5, 3)), (5, (5, 4))] {
+        // doors: ahead, from farther off, beside you, open ahead, in the doorway, and rigged; then open ones
+        // from farther off, from the other side, from aside, at your left, at your right, and with a monster in it
+        for (n, (x, y)) in [(5, 4), (5, 6), (9, 5), (5, 4), (5, 3), (5, 4), (5, 6), (5, 2), (4, 5), (5, 3), (5, 3), (5, 5)].into_iter().enumerate() {
             let mut g = on(&["###########", "#.........#", "#.........#", "#####+#####", "#.........#", "#.........+", "#.........#", "#.........#", "###########"], x, y);
             put(&mut g, Kind::Troll, 6, 1);
             g.monsters[0].cd = 999;
-            if n == 3 || n == 4 { g.map.open_door((5, 3)); }
+            if n == 3 || n == 4 || n > 5 { g.map.open_door((5, 3)); }
+            g.dir = match n { 7 => Dir::S, 9 => Dir::W, 10 => Dir::E, _ => Dir::N };
+            if n == 11 { (g.monsters[0].x, g.monsters[0].y) = (5, 3); }
             if n == 5 { g.map.traps.push(((5, 3), Trap::Spikes)); }
             v.push((format!("door{n}"), g));
         }

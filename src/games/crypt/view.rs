@@ -185,6 +185,30 @@ impl Cam {
     }
 }
 
+/// How far an open door stands out from the wall of its doorway, in radians: not quite all the way open.
+const AJAR: f32 = 0.34;
+
+impl Cam {
+    /// Where a ray meets the nearest open door. It hangs in its doorway from one corner.
+    fn leaf(&self, map: &Map, off: f32) -> Option<Hit> {
+        let d = (self.f.0 + self.r.0 * off, self.f.1 + self.r.1 * off);
+        map.opened.iter().filter_map(|&(x, y)| {
+            let across = !map.open(x - 1, y) && !map.open(x + 1, y); // the way through runs north and south
+            let turn = |a: f32, b: f32| if across { (a, b) } else { (b, a) };
+            let (hinge, e) = (turn(0.02, 0.95), turn(0.8 * AJAR.sin(), -0.8 * AJAR.cos()));
+            let a = (x as f32 + hinge.0, y as f32 + hinge.1);
+            // you are in the doorway, with the door at your back: it would hide all you look at
+            let mid = (a.0 + e.0 / 2.0 - self.at.0, a.1 + e.1 / 2.0 - self.at.1);
+            if mid.0.hypot(mid.1) < 0.6 && mid.0 * self.f.0 + mid.1 * self.f.1 < -0.2 { return None; }
+            // camera + d * z = a + e * s
+            let (cx, cy, det) = (a.0 - self.x, a.1 - self.y, d.1 * e.0 - d.0 * e.1);
+            let (z, s) = ((cy * e.0 - cx * e.1) / det, (cy * d.0 - cx * d.1) / det);
+            // the wood of a door is 0.72 wide: see door()
+            (z >= NEAR && z < FAR && (0.0..1.0).contains(&s)).then(|| Hit { z, u: 0.14 + 0.72 * s, plane: y * map.w + x, cell: (x, y), at: (a.0 + e.0 * s, a.1 + e.1 * s) })
+        }).min_by(|a, b| a.z.total_cmp(&b.z))
+    }
+}
+
 /// What is on this face of wall at (u, v), both 0..1 from its top left: a banner, a niche with a
 /// candle and a skull, or a grate. Most walls are bare. `fine` = there is room for the small parts.
 fn on_wall(sc: &Scene, hit: &Hit, v: f32, fine: bool) -> Option<(char, u8)> {
@@ -258,9 +282,7 @@ fn door(hit: &Hit, v: f32, fine: bool, rigged: bool) -> Option<(char, u8)> {
 fn stone(sc: &Scene, hit: &Hit, v: f32, du: f32, dv: f32) -> (char, u8) {
     let ew = if hit.plane & 0x4000 == 0 { -0.08 } else { 0.0 }; // walls facing east and west get less light
     let tone = |up: f32, id: u32| sc.tone(hit.at.0, hit.at.1, hit.z, ew + up, id);
-    // a shut door ahead, or an open one back against the wall of its doorway
-    let sq = (hit.at.0.floor() as i32, hit.at.1.floor() as i32);
-    if sc.map.get(hit.cell.0, hit.cell.1) == Cell::Door || (hit.plane & 1 == 0 && sc.map.opened.contains(&sq)) {
+    if sc.map.get(hit.cell.0, hit.cell.1) == Cell::Door {
         if let Some(cell) = door(hit, v, du < 0.09 && dv < 0.06, sc.map.traps.iter().any(|t| t.0 == hit.cell)) { return cell; }
     } else if sc.map.secret_door(hit.cell) {
         if let Some(black) = crack(hit.u.fract(), v, du, dv).filter(|_| hit.z < CRACK_FAR) { return if black { (' ', 0) } else { ('░', tone(-0.12, 0)) }; }
@@ -290,7 +312,7 @@ pub fn draw_view(scr: &mut Screen, sc: &Scene) {
     let (w, top, bot) = (scr.w as i32, 1, scr.h as i32 - 2);
     let scr_cells = scr.w * scr.h;
     let off = |x: i32| (x as f32 + 0.5 - g.cx) / g.f;
-    let hits: Vec<Option<Hit>> = (0..w).map(|x| cam.cast(map, off(x))).collect();
+    let mut hits: Vec<Option<Hit>> = (0..w).map(|x| cam.cast(map, off(x))).collect();
     let mut plot = |x: i32, y: i32, ch: char, col: u8| {
         if x >= 0 && x < w && y >= top && y <= bot { scr.put(x, y, ch.encode_utf8(&mut [0; 4]), col); }
     };
@@ -338,16 +360,19 @@ pub fn draw_view(scr: &mut Screen, sc: &Scene) {
             plot(x, y, '░', sc.tone(px, py, z, 0.06 - 0.07 * (h % 3) as f32, h));
         }
     }
-    // walls
-    for x in 0..w {
-        let Some(hit) = hits[x as usize] else { continue };
+    // walls, then the open doors in front of them: you see past a door, and over it
+    let doors: Vec<Option<Hit>> = (0..w).map(|x| cam.leaf(map, off(x)).filter(|d| hits[x as usize].is_none_or(|h| d.z < h.z))).collect();
+    for (x, leaf) in (0..w).map(|x| (x, false)).chain((0..w).map(|x| (x, true))) {
+        if leaf && x == 0 { for (h, d) in hits.iter_mut().zip(&doors) { *h = d.or(*h); } } // things hide behind doors too
+        let Some(hit) = (if leaf { doors[x as usize] } else { hits[x as usize] }) else { continue };
         let (t, b) = (g.ceil(hit.z), g.floor(hit.z));
         // how far along the wall one column takes us, from a neighbour on the same wall
         let du = [x - 1, x + 1].iter().filter_map(|&n| *hits.get(n as usize)?).filter(|n| n.plane == hit.plane)
             .map(|n| (n.u - hit.u).abs()).fold(0.0, f32::max);
         for y in (t.floor() as i32).max(top)..=(b.floor() as i32).min(bot) {
             let (y0, y1) = ((y as f32).max(t), (y as f32 + 1.0).min(b));
-            let (ch, col) = stone(sc, &hit, ((y0 + y1) / 2.0 - t) / (b - t), du, 1.0 / (b - t));
+            let (v, dv) = (((y0 + y1) / 2.0 - t) / (b - t), 1.0 / (b - t));
+            let Some((ch, col)) = (if leaf { door(&hit, v, du < 0.09 && dv < 0.06, false) } else { Some(stone(sc, &hit, v, du, dv)) }) else { continue };
             if y1 - y0 >= 0.5 { plot(x, y, ch, col); }
         }
     }
@@ -485,6 +510,39 @@ mod tests {
         };
         assert!(shot(1.0, true) != shot(1.0, false), "right in front of it");
         assert!(shot(4.0, true) == shot(4.0, false), "not from afar");
+    }
+
+    #[test]
+    fn an_open_door_stands_out_from_the_wall_and_you_see_past_it() {
+        // a door between two rooms, seen from each side: north and south, or east and west
+        let rows = [["#####", "#...#", "##.##", "#...#", "#####"], ["#####", "#.#.#", "#...#", "#.#.#", "#####"]];
+        for (rows, looks) in rows.iter().zip([[(2.0, 3.0, Dir::N), (2.0, 1.0, Dir::S)], [(1.0, 2.0, Dir::E), (3.0, 2.0, Dir::W)]]) {
+            let mut m = map_from(rows);
+            m.opened.push((2, 2));
+            // columns of the view, of 100, that the door takes up
+            let wide = |x: f32, y: f32, dir: Dir| {
+                let cam = Cam::new(&Eye { x, y, ang: dir.angle() });
+                (0..100).filter(|&c| cam.leaf(&m, (c as f32 - 49.5) / 50.0).is_some()).count()
+            };
+            for (x, y, dir) in looks {
+                let n = wide(x, y, dir);
+                assert!((3..20).contains(&n), "{dir:?}: {n} of the 33 columns of the doorway");
+            }
+            // in the doorway: the door is flat ahead of you one way, and at your back the other way
+            let mut sides = [looks[0].2.left(), looks[0].2.right()].map(|dir| wide(2.0, 2.0, dir));
+            sides.sort();
+            assert!(sides[0] == 0 && sides[1] > 20, "{sides:?}");
+        }
+    }
+
+    #[test]
+    fn a_near_open_door_hides_a_far_one() {
+        let mut m = map_from(&["#####", "##.##", "#...#", "##.##", "#...#", "#####"]);
+        m.opened = vec![(2, 1), (2, 3)];
+        let cam = Cam::new(&Eye { x: 2.0, y: 4.0, ang: 0.0 });
+        let seen: Vec<_> = (0..100).filter_map(|c| cam.leaf(&m, (c as f32 - 49.5) / 50.0)).collect();
+        assert!(seen.iter().any(|h| h.cell == (2, 3)));
+        assert!(seen.iter().all(|h| h.cell == (2, 3) || h.z > 3.0));
     }
 
     #[test]
