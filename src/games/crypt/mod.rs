@@ -36,6 +36,7 @@ const CAST_CD: u32 = 12; // frames between spells
 const WARD_FRAMES: u32 = 360;
 const THAW_FRAMES: u32 = 120; // after a freeze, the next one doesn't hold
 const WEB_FRAMES: u32 = 75;
+const HEARS: u32 = 5; // steps off, through a shut door, at which a monster with hands comes for you
 const HUNT_AFTER: u32 = 2700; // frames on one floor before hunters come, a minute and a half
 const DYING_FRAMES: u32 = 14;
 const END_FRAMES: u32 = 50;
@@ -92,6 +93,14 @@ impl Kind {
         };
         Stats { hp, dmg, speed, pts, art }
     }
+
+    /// Has the hands to open a door.
+    fn has_hands(self) -> bool {
+        matches!(self, Kind::Skeleton | Kind::Archer | Kind::Troll | Kind::Mage | Kind::Minotaur | Kind::Knight | Kind::Necromancer | Kind::Lich)
+    }
+
+    /// Drifts through a shut door. It can't strike while it is in one.
+    fn phases(self) -> bool { matches!(self, Kind::Ghost | Kind::Wraith) }
 
     /// How much a blow of this sort hurts it: 0 = not at all, 1 = normal, 2 = double. None = steel.
     fn takes(self, by: Option<Rune>) -> f32 {
@@ -255,6 +264,8 @@ pub struct Crypt {
     zones: Vec<((i32, i32), Zone, u32, i32)>,
     /// Steps to you from every square, and the square you were on when they were counted.
     paths: (Vec<u32>, (i32, i32)),
+    /// The same, through shut doors too, for those who can open them.
+    door_paths: Vec<u32>,
     /// Frames on this floor.
     stay: u32,
     stairs: Option<(i32, i32)>,
@@ -293,7 +304,7 @@ impl Crypt {
         let mut rng = Rng::new(seed);
         let (map, pos) = map::generate(&mut rng);
         let mut g = Crypt { map, pos, dir: Dir::N, turn: 0.0, glide: (0, (0, 0)), step_cd: 0, show_map: false, show_book: false, fade: 0, hp: MAX_HP, mp: MAX_MP, max_hp: MAX_HP, max_mp: MAX_MP, gold: 0, floor: 1, score: 0,
-            monsters: vec![], missiles: vec![], items: vec![], bones: vec![], known: vec![Rune::Fire, Rune::Frost], loaded: vec![], last: vec![Rune::Fire], ward: 0, ward_left: 0, cloak: 0, cloak_dmg: 0, mends: 0, cast_cd: 0, stuck: 0, slippery: 0, zones: vec![], paths: (vec![], (-1, -1)), stay: 0, stairs: None, altar: None, power: [0; 4], won: false, show_end: false, end_in: 0, fx: vec![], dying: vec![], bolts: vec![], pops: vec![], blessed: 0, early: None, swing: 0, hurt: 0, slash: (0, None), warn: None,
+            monsters: vec![], missiles: vec![], items: vec![], bones: vec![], known: vec![Rune::Fire, Rune::Frost], loaded: vec![], last: vec![Rune::Fire], ward: 0, ward_left: 0, cloak: 0, cloak_dmg: 0, mends: 0, cast_cd: 0, stuck: 0, slippery: 0, zones: vec![], paths: (vec![], (-1, -1)), door_paths: vec![], stay: 0, stairs: None, altar: None, power: [0; 4], won: false, show_end: false, end_in: 0, fx: vec![], dying: vec![], bolts: vec![], pops: vec![], blessed: 0, early: None, swing: 0, hurt: 0, slash: (0, None), warn: None,
             msg: (String::new(), 0), sfx: vec![], tick: 0, rng };
         g.populate();
         g.look();
@@ -397,7 +408,7 @@ impl Crypt {
     /// You stayed too long: a pair comes for you from out of sight, and knows the way.
     fn send_hunters(&mut self) {
         if self.monsters.len() > 25 { return; }
-        let near = |p: &(i32, i32)| self.paths.0.get((p.1 * self.map.w + p.0) as usize).copied().unwrap_or(0);
+        let near = |p: &(i32, i32)| self.door_paths.get((p.1 * self.map.w + p.0) as usize).copied().unwrap_or(0);
         let from = (0..self.map.h).flat_map(|y| (0..self.map.w).map(move |x| (x, y)))
             .filter(|p| self.vacant(*p, 9) && (10..60).contains(&near(p))).min_by_key(|p| near(p).abs_diff(16));
         let Some(p) = from else { return };
@@ -491,7 +502,7 @@ impl Crypt {
         if m.kind == Kind::Slime && by != Some(Rune::Fire) {
             // it falls in two, unless it was burnt
             let near = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].map(|d| (m.x + d.0, m.y + d.1));
-            for (x, y) in near.into_iter().filter(|p| self.can_enter(false, p.0, p.1)).take(2).collect::<Vec<_>>() {
+            for (x, y) in near.into_iter().filter(|p| self.can_enter(Kind::Skeleton, p.0, p.1)).take(2).collect::<Vec<_>>() {
                 let mut half = Monster::new(Kind::Slimelet, x, y, self.floor);
                 (half.cd, half.glide) = (25, (MOVE_FRAMES, MOVE_FRAMES, (x - m.x, y - m.y)));
                 self.monsters.push(half);
@@ -532,10 +543,10 @@ impl Crypt {
         (0..n).all(|k| { let q = (p.0 + sx * k, p.1 + sy * k); self.map.open(q.0, q.1) && !self.zone_at(q, Zone::Steam) && !self.zone_at(q, Zone::Ice) })
     }
 
-    fn can_enter(&self, ghost: bool, x: i32, y: i32) -> bool {
+    fn can_enter(&self, kind: Kind, x: i32, y: i32) -> bool {
         // ghosts pass through walls, but not the map's outer wall
         let inside = x > 0 && y > 0 && x < self.map.w - 1 && y < self.map.h - 1;
-        inside && (ghost || self.map.open(x, y)) && (x, y) != self.pos && self.monster_at(x, y).is_none() && !self.zone_at((x, y), Zone::Ice)
+        inside && (self.map.open(x, y) || kind == Kind::Ghost || kind.phases() && self.map.get(x, y) == Cell::Door) && (x, y) != self.pos && self.monster_at(x, y).is_none() && !self.zone_at((x, y), Zone::Ice)
     }
 
     /// Monster i's turn: hit you, shoot, chase, back off or wander.
@@ -564,7 +575,7 @@ impl Crypt {
                 self.monsters[i].charge = None;
                 (self.monsters[i].lunge, self.monsters[i].cd) = (LUNGE_FRAMES, 45);
                 if self.hit_player(dmg, (x, y)) { self.slash = (8, self.side_of((x, y))); }
-            } else if self.can_enter(false, to.0, to.1) {
+            } else if self.can_enter(Kind::Skeleton, to.0, to.1) {
                 let m = &mut self.monsters[i];
                 (m.x, m.y, m.cd, m.glide) = (to.0, to.1, CHARGE_FRAMES, (CHARGE_FRAMES, CHARGE_FRAMES, d));
             } else {
@@ -603,7 +614,7 @@ impl Crypt {
                 return;
             }
         }
-        if dist == 1 && !blind {
+        if dist == 1 && !blind && self.map.get(x, y) != Cell::Door {
             let m = &mut self.monsters[i];
             if !m.raised { (m.raised, m.cd) = (true, wind_up(kind)); return; }
             (m.raised, m.lunge, m.cd) = (false, LUNGE_FRAMES, (st.speed * 2).max(30)); // a blow takes longer than a step
@@ -623,7 +634,7 @@ impl Crypt {
         if std::mem::take(&mut self.monsters[i].raised) { self.monsters[i].lunge = LUNGE_FRAMES; return; } // you stepped away: it swings at nothing
         if let Some(b) = self.monsters[i].chant.take() {
             // the chant is done: up they get, if nothing stands on them
-            if self.bones.contains(&b) && self.can_enter(false, b.0, b.1) {
+            if self.bones.contains(&b) && self.can_enter(Kind::Skeleton, b.0, b.1) {
                 self.bones.retain(|&q| q != b);
                 let mut up = Monster::new(Kind::Skeleton, b.0, b.1, self.floor);
                 (up.cd, up.undead) = (30, true);
@@ -637,14 +648,16 @@ impl Crypt {
             // starts to chant over the nearest bones it can see; any blow breaks it off
             let c = |p: (i32, i32)| (p.0 as f32 + 0.5, p.1 as f32 + 0.5);
             let near = |b: &(i32, i32)| (b.0 - x).abs() + (b.1 - y).abs();
-            let free = |b: &&(i32, i32)| near(b) <= 6 && self.can_enter(false, b.0, b.1) && self.map.sees(c((x, y)), c(**b));
+            let free = |b: &&(i32, i32)| near(b) <= 6 && self.can_enter(Kind::Skeleton, b.0, b.1) && self.map.sees(c((x, y)), c(**b));
             if let Some(&b) = self.bones.iter().filter(free).min_by_key(|b| near(b)) {
                 (self.monsters[i].chant, self.monsters[i].cd) = (Some(b), CHANT_FRAMES);
                 self.say("a chant for the dead: break it!");
                 return;
             }
         }
-        if kind == Kind::Lich && dist <= 9 && self.monsters.iter().filter(|m| m.undead && !m.hunts).count() < 3 && self.rng.below(4) == 0 {
+        // near on foot, not just as the crow flies: it can't call through a shut door
+        let on_foot = self.paths.0.get((y * self.map.w + x) as usize).copied().unwrap_or(u32::MAX);
+        if kind == Kind::Lich && on_foot <= 9 && self.monsters.iter().filter(|m| m.undead && !m.hunts).count() < 3 && self.rng.below(4) == 0 {
             // calls one of the dead up out of the ground near you, with the necromancer's chant
             let near = (-2..=2).flat_map(|b| (-2..=2).map(move |a| (a, b))).map(|(a, b): (i32, i32)| (self.pos.0 + a, self.pos.1 + b));
             let free: Vec<(i32, i32)> = near.filter(|&p| self.vacant(p, 2)).collect();
@@ -678,10 +691,15 @@ impl Crypt {
         }
         let ghost = kind == Kind::Ghost;
         const WAYS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-        let steps_at = |p: (i32, i32)| if self.map.inside(p.0, p.1) { self.paths.0.get((p.1 * self.map.w + p.0) as usize).copied().unwrap_or(u32::MAX) } else { u32::MAX };
+        // one with hands hears you through a door, and a hunter knows where you are
+        let hunts = self.monsters[i].hunts;
+        let opens = kind.has_hands() && !blind && self.door_paths.get((y * self.map.w + x) as usize).is_some_and(|&n| n <= HEARS || hunts);
+        let paths = if opens || kind.phases() { &self.door_paths } else { &self.paths.0 };
+        let steps_at = |p: (i32, i32)| if self.map.inside(p.0, p.1) { paths.get((p.1 * self.map.w + p.0) as usize).copied().unwrap_or(u32::MAX) } else { u32::MAX };
         let away = steps_at((x, y));
+        let shy = on_foot < match kind { Kind::Archer => 3, Kind::Necromancer => 5, _ => 0 };
         let flutter = kind == Kind::Bat && self.rng.below(5) < 2;
-        let steps: Vec<(i32, i32)> = if blind || flutter || (ghost && dist > 7) || (!ghost && away > if self.monsters[i].hunts { 999 } else { 9 }) {
+        let steps: Vec<(i32, i32)> = if blind || flutter || (ghost && dist > 7) || (!ghost && away > if hunts { 999 } else { 9 }) {
             vec![WAYS[self.rng.below(4)]]
         } else if ghost {
             // straight at you, along the longer gap first
@@ -691,14 +709,15 @@ impl Crypt {
             v
         } else {
             // along the shortest way round the walls, or back along it for those who keep their distance
-            let shy = away < match kind { Kind::Archer => 3, Kind::Necromancer => 5, _ => 0 };
             let side = self.rng.below(4); // so two equal ways are both taken
             (0..4).map(|k| WAYS[(k + side) % 4]).filter(|d| {
                 let n = steps_at((x + d.0, y + d.1));
                 n != u32::MAX && if shy { n > away } else { n < away }
             }).collect()
         };
-        if let Some(&(sx, sy)) = steps.iter().find(|&&(sx, sy)| self.can_enter(ghost, x + sx, y + sy)) {
+        let door = |d: &(i32, i32)| opens && !shy && self.map.get(x + d.0, y + d.1) == Cell::Door;
+        if let Some(&(sx, sy)) = steps.iter().find(|d| self.can_enter(kind, x + d.0, y + d.1) || door(d)) {
+            if !kind.phases() && self.open_door((x + sx, y + sy)) { self.say("a door creaks open"); return; }
             let m = &mut self.monsters[i];
             (m.x, m.y, m.glide) = (x + sx, y + sy, (MOVE_FRAMES, MOVE_FRAMES, (sx, sy)));
         }
@@ -718,14 +737,32 @@ impl Crypt {
         }
     }
 
-    /// Opens the door at p, if there is a shut one. Monsters can't, so it holds in what is behind it.
+    /// The ways to you, for the monsters.
+    fn find_paths(&mut self) {
+        self.paths = (self.map.steps_to(self.pos, false), self.pos);
+        self.door_paths = self.map.steps_to(self.pos, true);
+    }
+
+    /// Opens the door at p, if there is a shut one.
     fn open_door(&mut self, p: (i32, i32)) -> bool {
         if !self.map.open_door(p) { return false; }
-        self.paths = (vec![], (-1, -1)); // there are new ways to walk
-        self.step_cd = STEP_FRAMES; // a held key does not rush you through
+        self.find_paths(); // there are new ways to walk
         self.sfx.push(Sfx::Step1);
         self.look();
         true
+    }
+
+    /// Opens the door ahead, or else shuts an open one next to you: ahead, behind, then the sides.
+    fn use_door(&mut self) {
+        let next = |d: Dir| (self.pos.0 + d.step().0, self.pos.1 + d.step().1);
+        let (r, l) = (self.dir.right(), self.dir.left());
+        let round = [next(self.dir), next(r.right()), next(r), next(l)];
+        if self.open_door(round[0]) { return; }
+        let Some(p) = round.into_iter().find(|p| self.map.opened.contains(p)) else { self.say("no door next to you"); return };
+        if self.monster_at(p.0, p.1).is_some() || self.zone_at(p, Zone::Ice) { self.say("something is in the doorway"); return; }
+        self.map.shut_door(p);
+        self.find_paths();
+        self.sfx.push(Sfx::Step2);
     }
 
     /// Breaks the secret door at p, if there is one. The prize lies at the far end, one time in three under guard.
@@ -741,7 +778,7 @@ impl Crypt {
             }
         }
         self.dying.push((&RUBBLE, (p.0 as f32, p.1 as f32, 0.0), DYING_FRAMES));
-        self.paths = (vec![], (-1, -1)); // there are new ways to walk
+        self.find_paths(); // there are new ways to walk
         self.sfx.push(Sfx::Boom);
         self.say("a secret door crumbles!");
         self.look();
@@ -1020,7 +1057,7 @@ impl Crypt {
     fn walk(&mut self, d: (i32, i32)) {
         if self.stuck > 0 { return; }
         let to = (self.pos.0 + d.0, self.pos.1 + d.1);
-        if self.open_door(to) { return; }
+        if self.open_door(to) { self.step_cd = STEP_FRAMES; self.say("c shuts the door again"); return; } // a held key does not rush you through
         if !self.map.open(to.0, to.1) || self.monster_at(to.0, to.1).is_some() || self.zone_at(to, Zone::Ice) { return; }
         self.pos = to;
         self.glide = (STEP_FRAMES, d);
@@ -1207,6 +1244,7 @@ impl Crypt {
             let (s, col) = match it.loot { Loot::Gold(_) => ("$", C_GOLD), Loot::Potion => ("!", C_MAGENTA), Loot::Elixir => ("!", C_BLUE), Loot::Heart => ("V", C_RED), Loot::Crystal => ("V", C_CYAN), Loot::Rune(_) => ("&", C_PINK) };
             mark(it.x, it.y, s, col);
         }
+        for &(x, y) in &self.map.opened { mark(x, y, "' ", C_ORANGE); }
         if let Some((x, y)) = self.altar { mark(x, y, "A", C_PINK); }
         for m in self.monsters.iter().filter(|m| m.hiding) { mark(m.x, m.y, "$", C_GOLD); }
         for (p, d) in &self.map.torches { mark(p.0 + d.0, p.1 + d.1, "**", C_ORANGE); }
@@ -1243,6 +1281,7 @@ impl Game for Crypt {
             Key::Char(b'm') => self.show_map = true,
             Key::Char(b'g' | b'G') => self.show_book = true,
             Key::Char(b' ') => self.sword(),
+            Key::Char(b'c' | b'C') => self.use_door(),
             Key::Char(c @ b'1'..=b'4') => {
                 let r = Rune::ALL[(c - b'1') as usize];
                 self.load(r);
@@ -1289,7 +1328,7 @@ impl Game for Crypt {
         if let Some(k) = self.early.take() { self.key(k); } // goes back to waiting if it is still too early
         self.fly();
         self.smoulder();
-        if self.paths.1 != self.pos { self.paths = (self.map.steps_to(self.pos, false), self.pos); }
+        if self.paths.1 != self.pos { self.find_paths(); }
         self.stay += 1;
         if self.end_in > 0 { self.end_in -= 1; self.show_end = self.end_in == 0; }
         self.fade = self.fade.saturating_sub(1);
@@ -1609,20 +1648,77 @@ mod tests {
         assert!(g.score > 0);
     }
 
+    const ALL_KINDS: [Kind; 17] = [Kind::Rat, Kind::Bat, Kind::Skeleton, Kind::Slime, Kind::Slimelet, Kind::Archer, Kind::Spider, Kind::Ghost, Kind::Troll, Kind::Mage, Kind::Minotaur, Kind::Knight, Kind::Wraith, Kind::Necromancer, Kind::Mimic, Kind::Dragon, Kind::Lich];
+
     #[test]
-    fn a_door_holds_monsters_until_you_open_it() {
+    fn only_monsters_with_hands_open_doors() {
+        for kind in ALL_KINDS {
+            let mut g = on(&["###", "#.#", "#.#", "#+#", "#.#", "###"], 1, 4);
+            put(&mut g, kind, 1, 1);
+            for _ in 0..600 { g.update(&mut vec![]); if g.map.open(1, 3) { break; } }
+            assert_eq!(g.map.open(1, 3), kind.has_hands(), "{kind:?}");
+        }
+        // too far off to hear you
+        let mut g = on(&["###", "#.#", "###", "#.#", "#.#", "#+#", "#.#", "#.#", "#.#", "#.#", "#.#", "###"], 1, 10);
+        put(&mut g, Kind::Skeleton, 1, 3);
+        for _ in 0..600 { g.update(&mut vec![]); }
+        assert!(!g.map.open(1, 5));
+    }
+
+    #[test]
+    fn nothing_hurts_you_through_a_shut_door() {
+        for kind in ALL_KINDS.into_iter().filter(|k| !k.phases()) {
+            // walled in, with a door on your square and bones to raise; the monster stands behind it
+            let mut g = on(&["#####", "#...#", "#...#", "##+##", "##.##", "##.##", "#####"], 2, 4);
+            g.floor = 10;
+            put(&mut g, kind, 2, 2);
+            g.bones = vec![(2, 5)];
+            for _ in 0..1500 {
+                g.update(&mut vec![]);
+                if g.map.open(2, 3) { break; }
+                assert!(g.hp == 20 && g.stuck == 0 && g.monsters.iter().all(|m| m.y < 3), "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ghosts_and_wraiths_drift_through_a_door_but_do_not_strike_in_it() {
+        for kind in [Kind::Ghost, Kind::Wraith] {
+            let mut g = on(&["###", "#.#", "#+#", "#.#", "#.#", "#.#", "###"], 1, 3);
+            put(&mut g, kind, 1, 1);
+            for _ in 0..500 { g.update(&mut vec![]); }
+            assert_eq!((g.monsters[0].x, g.monsters[0].y, g.hp), (1, 2, 20), "{kind:?} waits in the door");
+            g.pos = (1, 5);
+            for _ in 0..200 { g.update(&mut vec![]); }
+            assert!(g.hp < 20 && !g.map.open(1, 2), "{kind:?} came through, and the door is still shut");
+        }
+    }
+
+    #[test]
+    fn c_opens_and_shuts_doors() {
+        let mut g = on(&["###", "#.#", "#+#", "#.#", "#.#", "###"], 1, 3);
+        g.key(Key::Char(b'c'));
+        assert!(g.map.open(1, 2) && g.clear_line((1, 1)), "open: you see past it");
+        put(&mut g, Kind::Rat, 1, 2);
+        g.key(Key::Char(b'c'));
+        assert!(g.map.open(1, 2), "not with a rat in it");
+        g.monsters.clear();
+        g.dir = Dir::S;
+        g.key(Key::Char(b'c'));
+        assert!(!g.map.open(1, 2) && !g.clear_line((1, 1)), "shut behind your back");
+    }
+
+    #[test]
+    fn a_step_or_the_sword_opens_a_door() {
         let mut g = on(&["###", "#.#", "#.#", "#+#", "#.#", "###"], 1, 4);
-        put(&mut g, Kind::Skeleton, 1, 1);
-        for _ in 0..200 { g.update(&mut vec![]); }
-        assert!(g.monsters[0].y < 3 && g.hp == 20 && !g.clear_line((1, 1)), "shut in");
+        put(&mut g, Kind::Rat, 1, 1);
         g.key(Key::Up);
         assert_eq!((g.pos, g.map.get(1, 3)), ((1, 4), Cell::Floor), "the first step opens it");
         for _ in 0..200 { g.update(&mut vec![]); }
-        assert!(g.hp < 20, "out it comes");
+        assert!(g.hp < 20, "out comes the rat");
         let mut g = on(&["###", "#.#", "#+#", "#.#", "###"], 1, 3);
         g.key(Key::Char(b' '));
         assert!(g.map.open(1, 2), "the sword opens it too");
-        for _ in 0..STEP_FRAMES + 1 { g.update(&mut vec![]); }
         g.key(Key::Up);
         assert_eq!(g.pos, (1, 2));
     }
@@ -1713,7 +1809,7 @@ mod tests {
     #[test]
     fn random_play_does_not_panic() {
         // mashing keys at odd window sizes, including resizes mid-turn and with the map open
-        let keys = [Key::Up, Key::Down, Key::Left, Key::Right, Key::Char(b'A'), Key::Char(b'D'), Key::Char(b' '), Key::Char(b'f'), Key::Char(b'm'), Key::Char(b'g'), Key::Char(b'>'),
+        let keys = [Key::Up, Key::Down, Key::Left, Key::Right, Key::Char(b'A'), Key::Char(b'D'), Key::Char(b' '), Key::Char(b'c'), Key::Char(b'f'), Key::Char(b'm'), Key::Char(b'g'), Key::Char(b'>'),
             Key::Char(b'1'), Key::Char(b'2'), Key::Char(b'3'), Key::Char(b'4'), Key::Char(b'f'), Key::Char(b'f')];
         let runs: Vec<_> = (1..6).map(|seed| std::thread::spawn(move || {
             let mut g = Crypt::new(60, 20, seed);
@@ -2155,11 +2251,12 @@ mod tests {
         g.fade = FADE_FRAMES / 2;
         v.push(("fade".into(), g));
         // doors: ahead, from farther off, beside you, open ahead, and in the doorway
-        for (n, (x, y)) in [(0, (5, 4)), (1, (5, 6)), (2, (9, 5)), (3, (5, 4)), (4, (5, 3))] {
+        for (n, (x, y)) in [(0, (5, 4)), (1, (5, 6)), (2, (9, 5)), (3, (5, 4)), (4, (5, 3)), (5, (5, 4))] {
             let mut g = on(&["###########", "#.........#", "#.........#", "#####+#####", "#.........#", "#.........+", "#.........#", "#.........#", "###########"], x, y);
             put(&mut g, Kind::Troll, 6, 1);
             g.monsters[0].cd = 999;
-            if n > 2 { g.map.open_door((5, 3)); }
+            if n == 3 || n == 4 { g.map.open_door((5, 3)); }
+            if n == 5 { put(&mut g, Kind::Wraith, 5, 3); }
             v.push((format!("door{n}"), g));
         }
         // a secret door ahead, one on your left, and the first one as it falls

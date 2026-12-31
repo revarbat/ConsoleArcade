@@ -22,7 +22,7 @@ pub struct Map {
     /// Wall torches: the open square and the side of it the torch hangs on.
     pub torches: Vec<((i32, i32), (i32, i32))>,
     pub secrets: Vec<Secret>,
-    /// Doors you have opened: floor now, with the door back against the wall.
+    /// Doors that stand open: floor for now, with the door back against the wall.
     pub opened: Vec<(i32, i32)>,
     /// Torchlight on each square, 0..1.
     light: Vec<f32>,
@@ -40,7 +40,15 @@ impl Map {
     /// Free to walk, see and shoot through. A shut door is not.
     pub fn open(&self, x: i32, y: i32) -> bool { !matches!(self.get(x, y), Cell::Wall | Cell::Door) }
 
-    /// Opens the door at p for good, if there is a shut one.
+    /// Shuts the door at p, if there is an open one.
+    pub fn shut_door(&mut self, p: (i32, i32)) -> bool {
+        let Some(k) = self.opened.iter().position(|&q| q == p) else { return false };
+        self.opened.swap_remove(k);
+        self.set(p.0, p.1, Cell::Door);
+        true
+    }
+
+    /// Opens the door at p, if there is a shut one.
     pub fn open_door(&mut self, p: (i32, i32)) -> bool {
         if self.get(p.0, p.1) != Cell::Door { return false; }
         self.set(p.0, p.1, Cell::Floor);
@@ -114,8 +122,8 @@ impl Map {
         }
     }
 
-    /// Steps to walk to p from every square; u32::MAX where there is no way. `doors` = you can
-    /// open doors; monsters can't.
+    /// Steps to walk to p from every square; u32::MAX where there is no way. `doors` =
+    /// shut doors count as a way.
     pub fn steps_to(&self, p: (i32, i32), doors: bool) -> Vec<u32> {
         let mut steps = vec![u32::MAX; self.cells.len()];
         let mut todo = std::collections::VecDeque::from([(p, 0)]);
@@ -275,6 +283,7 @@ mod tests {
                 let shut = |x, y| m.get(x, y) == Cell::Wall;
                 assert!(shut(x - 1, y) && shut(x + 1, y) || shut(x, y - 1) && shut(x, y + 1), "seed {seed}: walls on both sides");
                 assert!(!m.open(x, y) && m.open_door((x, y)) && m.open(x, y) && !m.open_door((x, y)));
+                assert!(m.shut_door((x, y)) && !m.open(x, y) && !m.shut_door((x, y)));
             }
         }
         println!("{floors} of 200 floors have a door");
