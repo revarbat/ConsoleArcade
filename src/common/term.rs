@@ -148,4 +148,9 @@ mod tests {
         assert_eq!(parse_keys(b"\x1b[1;2D\x1b[1;2C\x1b[1;2Aq"),
             vec![Key::Char(b'A'), Key::Char(b'D'), Key::Up, Key::Char(b'q')]);
     }
+
+    #[test]
+    fn other_arrows_and_keys_we_do_not_use() {
+        assert_eq!(parse_keys(b"\x1b[D\x1b[B\x1b[H\x1bx"), vec![Key::Left, Key::Down, Key::Char(b'x')]);
+    }
 }

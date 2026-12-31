@@ -502,4 +502,14 @@ mod tests {
         let l = logo();
         assert!(l.iter().all(|r| r.chars().count() == l[0].chars().count() && r.len() <= 56));
     }
+
+    #[test]
+    fn flying_into_the_saucer_costs_both() {
+        let mut g = quiet(80, 24);
+        g.safe = 0;
+        g.rocks = vec![rock(1.0, 1.0, 1)];
+        g.saucer = Some(Saucer { o: Obj { x: g.ship.x, y: g.ship.y, vx: 0.0, vy: 0.0, life: 0 }, fire: 99 });
+        g.update(&mut vec![]);
+        assert!(g.saucer.is_none() && !g.alive() && g.lives == 2);
+    }
 }

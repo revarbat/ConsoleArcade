@@ -318,18 +318,6 @@ impl Game for Sentinel {
         let humans: Vec<&Human> = self.humans.iter().filter(|h| h.state != H::Dead).collect();
         scr.invert = self.flash % 2 == 1; // smart bomb flash
 
-        // HUD, scanner (whole world squeezed into one row), divider
-        let hud = format!("SCORE {:06}  HI {:06}  SHIPS {}  BOMBS {}  HUMANS {}  WAVE {}",
-            self.score, hi, self.lives, self.bombs, humans.len(), self.wave);
-        scr.put(0, 0, &hud, C_CYAN);
-        let map = |x: f32| (x / w * sw as f32) as i32;
-        scr.put(map(self.cam), 1, "[", C_DIM);
-        scr.put(map(wrap(self.cam + sw as f32, w)), 1, "]", C_DIM);
-        for h in &humans { scr.put(map(h.x), 1, ".", C_HUMAN); }
-        for e in &self.enemies { scr.put(map(e.o.x), 1, "x", if e.mutant { C_MUTANT } else { C_LANDER }); }
-        if self.alive() { scr.put(map(self.ship.x), 1, "@", C_WHITE); }
-        scr.put(0, 2, &"=".repeat(sw), C_BLUE);
-
         // terrain
         let ground = sh as i32 - 1;
         let cam = self.cam.floor() as usize;
@@ -377,6 +365,19 @@ impl Game for Sentinel {
             scr.put(nose, y, if self.dir > 0.0 { ">" } else { "<" }, C_CYAN);
             if self.ship.vx.abs() > 0.5 { scr.put(if self.dir > 0.0 { x - 1 } else { x + 4 }, y, "~", if blink { C_ORANGE } else { C_YELLOW }); }
         }
+
+        // HUD, scanner (whole world squeezed into one row), divider: last, so sparks never cover them
+        scr.fill(0, 0, sw, 3);
+        let hud = format!("SCORE {:06}  HI {:06}  SHIPS {}  BOMBS {}  HUMANS {}  WAVE {}",
+            self.score, hi, self.lives, self.bombs, humans.len(), self.wave);
+        scr.put(0, 0, &hud, C_CYAN);
+        let map = |x: f32| (x / w * sw as f32) as i32;
+        scr.put(map(self.cam), 1, "[", C_DIM);
+        scr.put(map(wrap(self.cam + sw as f32, w)), 1, "]", C_DIM);
+        for h in &humans { scr.put(map(h.x), 1, ".", C_HUMAN); }
+        for e in &self.enemies { scr.put(map(e.o.x), 1, "x", if e.mutant { C_MUTANT } else { C_LANDER }); }
+        if self.alive() { scr.put(map(self.ship.x), 1, "@", C_WHITE); }
+        scr.put(0, 2, &"=".repeat(sw), C_BLUE);
     }
 }
 
@@ -437,5 +438,63 @@ mod tests {
         let mut scr = Screen::new(70, 20);
         g.draw(&mut scr, 0);
         assert!(scr.text().contains("SCORE"));
+    }
+
+    /// One humanoid at x = 20 in this state, and one far lander, so no new wave starts. The ship is far off.
+    fn one_human(up: f32, state: impl Fn(f32) -> H) -> Sentinel {
+        let mut g = Sentinel::new(80, 24, 42);
+        let y = ground_y(&g.terrain, g.sh, 20.0) - up;
+        g.humans = vec![Human { x: 20.0, y, state: state(y) }];
+        g.enemies = vec![enemy(300.0, 5.0)];
+        g.ship.x = 160.0;
+        g
+    }
+
+    #[test]
+    fn a_short_fall_is_safe_and_a_long_one_is_not() {
+        for (up, end, score) in [(3.0, H::Walk, 250), (9.0, H::Dead, 0)] {
+            let mut g = one_human(up, H::Falling);
+            for _ in 0..80 { g.update(&mut vec![]); }
+            assert_eq!((g.humans[0].state, g.score), (end, score), "fell {up}");
+        }
+    }
+
+    #[test]
+    fn a_caught_humanoid_is_set_down_low_or_dropped_when_you_die() {
+        let mut g = one_human(9.0, |_| H::Caught);
+        g.update(&mut vec![]);
+        assert_eq!((g.humans[0].state, g.humans[0].x, g.humans[0].y), (H::Caught, 161.5, g.ship.y + 1.0));
+        g.ship.y = g.bot;
+        g.update(&mut vec![]);
+        assert_eq!((g.humans[0].state, g.score), (H::Walk, 500));
+        g.humans[0].state = H::Caught;
+        g.kill_ship();
+        g.update(&mut vec![]);
+        assert!(matches!(g.humans[0].state, H::Falling(_)));
+    }
+
+    #[test]
+    fn a_lander_gives_up_prey_that_is_gone() {
+        let mut g = one_human(0.0, |_| H::Dead);
+        g.enemies[0].prey = Some(0);
+        g.update(&mut vec![]);
+        assert_eq!(g.enemies[0].prey, None);
+    }
+
+    #[test]
+    fn a_bullet_kills_the_ship() {
+        let mut g = one_human(0.0, |_| H::Walk);
+        g.bullets = vec![Obj { x: g.ship.x + 1.0, y: g.ship.y, vx: 0.0, vy: 0.0, life: 9 }];
+        g.update(&mut vec![]);
+        assert_eq!((g.lives, g.alive()), (2, false));
+    }
+
+    #[test]
+    fn sparks_never_cover_the_score() {
+        let mut g = Sentinel::new(80, 24, 42);
+        g.sparks = (0..80).map(|x| Obj { x: g.cam + x as f32, y: 0.0, vx: 0.0, vy: 0.0, life: 20 }).collect();
+        let mut scr = Screen::new(80, 24);
+        g.draw(&mut scr, 0);
+        assert!(!scr.text().lines().next().unwrap().contains('*'));
     }
 }

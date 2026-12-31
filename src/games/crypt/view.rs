@@ -501,4 +501,7 @@ mod tests {
         assert_eq!(Dir::N.left(), Dir::W);
         assert_eq!(Dir::W.step(), (-1, 0));
     }
+
+    #[test]
+    fn the_first_16_colours_do_not_dim() { assert_eq!((dim(7, 3), dim(C_DIM, 1)), (7, 238)); }
 }

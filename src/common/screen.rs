@@ -219,4 +219,13 @@ mod tests {
         s.put(0, 5, "zz", C_TEXT);
         assert_eq!(s.text(), "cdefg\n     ");
     }
+
+    #[test]
+    fn other_colours_become_the_nearest_basic_one() {
+        // (palette number, ANSI code): black, dark red, bright red-ish, grey, dark grey, light grey
+        for (c, code) in [(16, 90), (88, 31), (203, 91), (59, 90), (145, 37), (235, 90), (250, 37)] { assert_eq!(basic_color(c), code, "colour {c}"); }
+    }
+
+    #[test]
+    fn letters_without_a_big_shape_print_small() { assert_eq!(big_text("LZ")[2], "| |__  Z"); }
 }

@@ -415,4 +415,32 @@ mod tests {
         let l = logo();
         assert!(l.iter().all(|r| r.chars().count() == l[0].chars().count() && r.chars().count() <= 56));
     }
+
+    #[test]
+    fn a_bonus_cannon_at_each_step_of_the_score() {
+        let mut g = game();
+        g.add_score(BONUS_EVERY - 1);
+        assert_eq!(g.lives, 3);
+        g.add_score(1);
+        assert_eq!((g.lives, g.next_bonus), (4, 2 * BONUS_EVERY));
+    }
+
+    #[test]
+    fn the_last_alien_ends_the_wave() {
+        let mut g = game();
+        g.alive = [[false; COLS]; ROWS];
+        let mut sfx = vec![];
+        g.update(&mut sfx);
+        assert!(sfx.contains(&Sfx::Warp));
+        assert_eq!((g.wave, g.count()), (2, ROWS * COLS));
+    }
+
+    #[test]
+    fn a_shot_hits_the_saucer() {
+        let mut g = game();
+        g.saucer = Some((20.0, 0.35));
+        g.shot = Some((22, 1));
+        g.move_shot();
+        assert!(g.saucer.is_none() && g.shot.is_none() && (50..=300).contains(&g.score));
+    }
 }

@@ -1785,6 +1785,8 @@ mod tests {
         let d = g.monsters.iter().find(|m| m.kind == Kind::Dragon).expect("a dragon");
         assert_eq!((d.x, d.y), (6, 1));
         assert_eq!(g.map.get(6, 1), Cell::Floor);
+        // with room, it takes the farthest free square
+        assert_eq!(on(&["#########", "#.......#", "#########"], 1, 1).dragon_room(5), Some((7, 1)));
     }
 
     #[test]
@@ -2119,29 +2121,37 @@ mod tests {
         assert!(g.monsters.is_empty() && g.items.is_empty());
     }
 
-    #[test]
-    fn random_play_does_not_panic() {
-        // mashing keys at odd window sizes, including resizes mid-turn and with the map open
+    /// Mashes keys at odd window sizes, including resizes mid-turn and with the map open.
+    fn random_play(seed: u64) {
         let keys = [Key::Up, Key::Down, Key::Left, Key::Right, Key::Char(b'A'), Key::Char(b'D'), Key::Char(b' '), Key::Char(b'c'), Key::Char(b'f'), Key::Char(b'm'), Key::Char(b'g'), Key::Char(b'>'),
             Key::Char(b'1'), Key::Char(b'2'), Key::Char(b'3'), Key::Char(b'4'), Key::Char(b'f'), Key::Char(b'f')];
-        let runs: Vec<_> = (1..6).map(|seed| std::thread::spawn(move || {
-            let mut g = Crypt::new(60, 20, seed);
-            while g.floor < seed as u32 * 2 { g.descend(); } // floors 2 to 10
-            g.known = Rune::ALL.to_vec();
-            let mut rng = Rng::new(seed);
-            for t in 0..2000 {
-                g.key(keys[rng.below(keys.len())]);
-                if t % 50 == 0 { (g.hp, g.mp) = (MAX_HP, MAX_MP); }
-                if g.map.get(g.pos.0, g.pos.1) == Cell::Stairs { g.key(Key::Char(b'>')); }
-                g.update(&mut vec![]);
-                let (w, h) = [(60, 20), (61, 21), (200, 60), (97, 33)][t / 7 % 4];
-                g.resize(w, h);
-                let mut scr = Screen::new(w, h);
-                g.draw(&mut scr, 0);
-            }
-        })).collect();
-        for r in runs { r.join().unwrap(); }
+        let mut g = Crypt::new(60, 20, seed);
+        while g.floor < seed as u32 * 2 { g.descend(); } // floors 2 to 10
+        g.known = Rune::ALL.to_vec();
+        let mut rng = Rng::new(seed);
+        for t in 0..2000 {
+            g.key(keys[rng.below(keys.len())]);
+            if t % 50 == 0 { (g.hp, g.mp) = (MAX_HP, MAX_MP); }
+            if g.map.get(g.pos.0, g.pos.1) == Cell::Stairs { g.key(Key::Char(b'>')); }
+            g.update(&mut vec![]);
+            let (w, h) = [(60, 20), (61, 21), (200, 60), (97, 33)][t / 7 % 4];
+            g.resize(w, h);
+            let mut scr = Screen::new(w, h);
+            g.draw(&mut scr, 0);
+        }
     }
+
+    // one test each, so they run side by side
+    #[test]
+    fn random_play_1() { random_play(1); }
+    #[test]
+    fn random_play_2() { random_play(2); }
+    #[test]
+    fn random_play_3() { random_play(3); }
+    #[test]
+    fn random_play_4() { random_play(4); }
+    #[test]
+    fn random_play_5() { random_play(5); }
 
     /// Casts the spell of these runes with full mana.
     fn cast(g: &mut Crypt, runes: &[Rune]) {
@@ -2434,7 +2444,8 @@ mod tests {
     #[test]
     #[ignore = "a tool for tuning, not a check"]
     fn crypt_balance() {
-        let runs: Vec<_> = (1..=80u64).map(|seed| std::thread::spawn(move || {
+        let n = std::env::var("CRYPT_RUNS").map_or(80, |n| n.parse().unwrap());
+        let runs: Vec<_> = (1..=n).map(|seed| std::thread::spawn(move || {
             let mut g = Crypt::new(80, 24, seed);
             let (mut lost, mut deaths) = (vec![0; 40], String::new());
             for _ in 0..90_000 {
@@ -2457,7 +2468,7 @@ mod tests {
         println!("killed by {deaths:?}");
         let all = KINDS.into_iter().chain([Kind::Slimelet, Kind::Mimic, Kind::Dragon, Kind::Lich]);
         println!("health lost near {:?}", all.map(|k| (k, out.iter().map(|r| r.7[k as usize]).sum::<i32>())).collect::<Vec<_>>());
-        for r in out.iter().step_by(16) { println!("floor {} won {} minutes {:.1} hp {} mp {} runes {:?}", r.0, r.1, r.2 as f32 / 1800.0, r.3, r.4, r.5); }
+        for r in out.iter().step_by(n as usize / 5) { println!("floor {} won {} minutes {:.1} hp {} mp {} runes {:?}", r.0, r.1, r.2 as f32 / 1800.0, r.3, r.4, r.5); }
     }
 
     #[test]
@@ -2634,5 +2645,53 @@ mod tests {
             if name == "corridor" { g.map.hang((3, 5), (1, 0)); g.map.hang((3, 2), (-1, 0)); }
         }
         v
+    }
+
+    #[test]
+    fn slimes_shrug_off_storm() { assert_eq!(Kind::Slime.takes(Some(Rune::Storm)), 0.5); }
+
+    #[test]
+    fn no_guarded_treasure_without_stairs_or_room() {
+        for (rows, x, y) in [(&HALL[..], 5, 7), (&["####", "#.>#", "####"], 1, 1)] {
+            let mut g = on(rows, x, y);
+            g.populate();
+            assert!(!g.items.iter().any(|i| matches!(i.loot, Loot::Crystal | Loot::Heart)));
+        }
+    }
+
+    #[test]
+    fn a_lich_next_to_you_may_step_through_the_dark() {
+        let away = (1..=60).filter(|&seed| {
+            let mut g = on(&HALL, 5, 7);
+            g.rng = dice(seed);
+            put(&mut g, Kind::Lich, 5, 6);
+            let mut sfx = vec![];
+            g.update(&mut sfx);
+            let m = &g.monsters[0];
+            let gone = (m.x, m.y) != (5, 6);
+            if gone { assert!((m.x - 5).abs() + (m.y - 7).abs() >= 3 && !m.raised && sfx.contains(&Sfx::Warp), "seed {seed}"); }
+            gone
+        }).count();
+        assert!((8..=35).contains(&away), "one time in three: {away} of 60");
+    }
+
+    #[test]
+    fn a_cornered_lich_stays_and_calls_no_dead() {
+        for (lich, row) in [(2, "next to you"), (1, "one step off")] {
+            for seed in 1..=40 {
+                let mut g = on(&["###", "#.#", "#.#", "#.#", "###"], 1, 3);
+                g.rng = dice(seed);
+                put(&mut g, Kind::Lich, 1, lich);
+                g.update(&mut vec![]);
+                assert!(g.bones.is_empty() && g.monsters.len() == 1 && g.monsters[0].x == 1, "{row}, seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_secret_way_may_lead_to_no_room() {
+        let mut g = on(&["###", "###", "#.#", "###"], 1, 2);
+        g.map.secrets = vec![map::Secret { room: vec![], way: vec![(1, 1)], doors: vec![(1, 1)] }];
+        assert!(g.break_door((1, 1)) && g.items.is_empty() && g.monsters.is_empty());
     }
 }

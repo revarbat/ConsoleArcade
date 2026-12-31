@@ -5,7 +5,8 @@ pub type Table = Vec<(u32, String)>;
 pub const LEN: usize = 10;
 
 fn path(id: &str) -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".console_arcade").join(format!("{}.scores", id)))
+    let home = if cfg!(test) { Some(std::env::temp_dir().into()) } else { std::env::var_os("HOME") }; // tests keep off your scores
+    home.map(|h| PathBuf::from(h).join(".console_arcade").join(format!("{}.scores", id)))
 }
 
 pub fn parse(s: &str) -> Table {
@@ -51,7 +52,7 @@ mod tests {
 
     #[test]
     fn high_score_table() {
-        let mut t = parse("500 AAA\n900 BBB\njunk line\n500 CCC\n");
+        let mut t = parse("500 AAA\n900 BBB\njunk line\njunk\n500 CCC\n");
         assert_eq!(t, vec![(900, "BBB".into()), (500, "AAA".into()), (500, "CCC".into())]);
         for i in 0..20 { add(&mut t, 1000 + i, "ZZZ".into()); }
         assert_eq!(t.len(), 10);

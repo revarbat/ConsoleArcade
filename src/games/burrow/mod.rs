@@ -597,4 +597,46 @@ mod tests {
             assert!(if w == 200 { border >= GH * 2 } else { border < GH * 2 }, "{w}x{h}: {border}");
         }
     }
+
+    #[test]
+    fn the_last_critter_runs_away_and_the_next_level_starts() {
+        let mut g = quiet();
+        g.intro = 0;
+        (g.px, g.py) = (GW - 1, 0);
+        (g.critters[0].x, g.critters[0].y) = (0, 0);
+        run(&mut g, 1);
+        assert!(g.critters[0].escaping);
+        run(&mut g, 1);
+        assert!(g.critters.is_empty() && g.texts.iter().any(|t| t.s == "GOT AWAY"));
+        let mut scr = Screen::new(60, 20);
+        g.draw(&mut scr, 0);
+        assert!(scr.text().contains("GOT AWAY") && scr.text().contains("BURROW CLEARED!"));
+        g.key(Key::Down); // no digging now
+        assert_eq!(g.want, None);
+        run(&mut g, 75);
+        assert_eq!((g.level, g.clear), (2, 0));
+    }
+
+    #[test]
+    fn an_ember_breathes_fire_along_its_tunnel() {
+        let mut g = quiet();
+        for x in 2..=9 { g.dug[idx(x, 6)] = true; }
+        (g.px, g.py) = (8, 6);
+        let mut c = g.critter(Kind::Ember, 5, 6);
+        (c.fdir, c.flame) = (1, 24);
+        g.critters.push(c);
+        let mut scr = Screen::new(60, 20);
+        g.draw(&mut scr, 0);
+        assert!(scr.text().contains("≈≈≈≈"));
+        g.intro = 0;
+        run(&mut g, 1);
+        assert_eq!((g.lives, g.alive()), (2, false));
+    }
+
+    #[test]
+    fn a_bonus_miner_at_each_step_of_the_score() {
+        let mut g = quiet();
+        g.add(2 * BONUS_EVERY);
+        assert_eq!((g.lives, g.texts.len()), (5, 2));
+    }
 }

@@ -79,6 +79,7 @@ Each game keeps its top 10 scores in `~/.console_arcade/<game>.scores`. When you
 - At start, the arcade checks your terminal (using `tput`). It uses 256 colors if the terminal supports them, 16 colors if not, and no color on very old terminals. To turn off color, set `NO_COLOR=1`.
 - If the terminal cannot move the cursor (for example `TERM=dumb`), or if you run the arcade through a pipe, it tells you why and stops.
 - Burrow, Armada and Crypt use a few block and symbol characters (█ ▓ ▒ ░ Θ). Use a UTF-8 terminal (all modern ones are).
+- To play without sound, set `NO_SOUND=1`. You then get the terminal bell.
 - If there is no sound and no bell, turn on the audible bell in your terminal settings.
 
 ## Code layout
@@ -100,6 +101,12 @@ To add a game: make `src/games/<id>/mod.rs` with a `pub const INFO: Info` and a 
 
 ```sh
 cargo test
+```
+
+To see which lines the tests run (100% of them, last we looked), you need LLVM's `llvm-cov` and `llvm-profdata` (`brew install llvm`):
+
+```sh
+tests/coverage.sh
 ```
 
 To make the screenshots again after you change a game:

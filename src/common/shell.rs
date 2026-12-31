@@ -48,7 +48,9 @@ pub struct Ctx {
     rx: Receiver<Key>,
     audio: Option<Audio>,
     colors: u16,
-    out: std::io::Stdout,
+    size: fn() -> (usize, usize),
+    win: (usize, usize), // the window, as last seen
+    out: Box<dyn Write + Send>,
     start: Instant,
     pub tick: u64,
     pub scr: Screen,
@@ -57,7 +59,7 @@ pub struct Ctx {
 impl Ctx {
     pub fn new(rx: Receiver<Key>, audio: Option<Audio>, colors: u16) -> Ctx {
         let (w, h) = term::size();
-        Ctx { rx, audio, colors, out: std::io::stdout(), start: Instant::now(), tick: 0, scr: Screen::new(w.max(MIN_W), h.max(MIN_H)) }
+        Ctx { rx, audio, colors, size: term::size, win: (w, h), out: Box::new(std::io::stdout()), start: Instant::now(), tick: 0, scr: Screen::new(w.max(MIN_W), h.max(MIN_H)) }
     }
 
     /// Starts a frame: follows window resizes, and returns this frame's keys.
@@ -67,7 +69,8 @@ impl Ctx {
         self.tick += 1;
         loop {
             // ponytail: polls `stty size` 3 times a second instead of catching SIGWINCH (std has no signal API)
-            let (w, h) = if self.tick % 10 == 1 { term::size() } else { (self.scr.w, self.scr.h) };
+            if self.tick % 10 == 1 { self.win = (self.size)(); }
+            let (w, h) = self.win;
             if w >= MIN_W && h >= MIN_H {
                 if (w, h) != (self.scr.w, self.scr.h) {
                     self.scr = Screen::new(w, h);
@@ -230,6 +233,108 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::{mpsc, Arc, Mutex};
+
+    static LOG: Mutex<Vec<String>> = Mutex::new(vec![]);
+    static SIZE: Mutex<(usize, usize)> = Mutex::new((80, 24));
+
+    /// A game worth 70 points that goes on until you press x. It notes what the shell does to it.
+    struct Stub { over: bool }
+    impl Game for Stub {
+        fn key(&mut self, k: Key) { LOG.lock().unwrap().push(format!("{k:?}")); self.over = k == Key::Char(b'x'); }
+        fn update(&mut self, sfx: &mut Vec<Sfx>) { sfx.push(Sfx::Boom); }
+        fn draw(&self, scr: &mut Screen, hi: u32) { scr.put(0, 0, &format!("stub hi {hi}."), C_TEXT); }
+        fn resize(&mut self, w: usize, h: usize) { LOG.lock().unwrap().push(format!("{w}x{h}")); }
+        fn score(&self) -> u32 { 70 }
+        fn over(&self) -> bool { self.over }
+    }
+    const STUB: Info = Info { id: "shell-test", name: "Stub", logo: || big_text("ACE"), tagline: "a tagline", help: "some help", make: |_, _, _| Box::new(Stub { over: false }) };
+
+    /// Takes what the shell draws, for the test to read.
+    #[derive(Clone, Default)]
+    struct Paper(Arc<Mutex<Vec<u8>>>);
+    impl Write for Paper {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.lock().unwrap().extend(b); Ok(b.len()) }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn title_play_pause_game_over_and_high_scores() {
+        scores::save(STUB.id, &vec![(50, "OLD".into())]);
+        let (tx, rx) = mpsc::channel();
+        let paper = Paper::default();
+        let mut ctx = Ctx::new(rx, None, 0); // no colour codes in the way of the text
+        (ctx.size, ctx.out, ctx.scr) = (|| *SIZE.lock().unwrap(), Box::new(paper.clone()), Screen::new(80, 24));
+        let shell = std::thread::spawn(move || (0..3).map(|_| matches!(run(&STUB, &mut ctx), Exit::Menu)).collect::<Vec<_>>());
+        // waits until a new frame shows this
+        let see = |what: &str| {
+            paper.0.lock().unwrap().clear();
+            let seen = (0..300).any(|_| {
+                std::thread::sleep(FRAME / 3);
+                String::from_utf8_lossy(&paper.0.lock().unwrap()).contains(what)
+            });
+            assert!(seen, "never saw {what:?}");
+        };
+        let press = |keys: &[u8]| for &k in keys { tx.send(Key::Char(k)).unwrap(); };
+        see("1. OLD      50");
+        see("some help");
+        press(b"z ");
+        see("stub hi 70.");
+        press(b"w");
+        press(b"p");
+        see("P A U S E D");
+        press(b"x"); // not for the game now
+        press(b"p");
+        // the window grows, then gets too small for a while
+        *SIZE.lock().unwrap() = (100, 30);
+        see(&" ".repeat(100));
+        *SIZE.lock().unwrap() = (30, 9);
+        see("now 30x9");
+        paper.0.lock().unwrap().clear();
+        std::thread::sleep(FRAME * 15);
+        assert!(!String::from_utf8_lossy(&paper.0.lock().unwrap()).contains("stub"), "no game in a window this small");
+        *SIZE.lock().unwrap() = (80, 24);
+        see("stub hi 70.");
+        assert_eq!(*LOG.lock().unwrap(), ["Up", "100x30", "80x24"]);
+        press(b"x");
+        see("NEW HIGH SCORE!  Your initials: ___");
+        tx.send(Key::Up).unwrap();
+        press(b" ab");
+        see("Your initials: AB_");
+        press(b"\r");
+        see("1. AB       70");
+        assert_eq!(scores::load(STUB.id), [(70, "AB".to_string()), (50, "OLD".into())]);
+        // play again: space works after a short wait
+        let again = (0..60).any(|_| {
+            press(b" ");
+            paper.0.lock().unwrap().clear();
+            std::thread::sleep(FRAME * 5);
+            let out = paper.0.lock().unwrap();
+            let out = String::from_utf8_lossy(&out);
+            out.contains("stub") && !out.contains("G A M E")
+        });
+        assert!(again);
+        press(b"q");
+        see("press SPACE to start");
+        press(b"q"); // to the menu, and into the game again
+        see("press SPACE to start");
+        press(b"\x03"); // quits from the title
+        see("press SPACE to start");
+        press(b" ");
+        see("stub hi 70.");
+        press(b"\x03"); // and from a game
+        assert_eq!(shell.join().unwrap(), [true, false, false]);
+    }
+
+    #[test]
+    fn q_quits_when_the_window_is_too_small() {
+        let (tx, rx) = mpsc::channel();
+        let mut ctx = Ctx::new(rx, None, 256);
+        (ctx.size, ctx.out) = (|| (10, 5), Box::new(std::io::sink()));
+        tx.send(Key::Char(b'q')).unwrap();
+        assert!(ctx.frame().is_none());
+    }
 
     #[test]
     fn typing_initials() {

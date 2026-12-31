@@ -130,8 +130,9 @@ mod device {
     pub struct Audio { sink: MixerDeviceSink, sounds: Vec<SamplesBuffer> }
 
     impl Audio {
-        /// None when there is no sound device.
+        /// None when there is no sound device, or NO_SOUND is set.
         pub fn new() -> Option<Audio> {
+            if std::env::var_os("NO_SOUND").is_some_and(|v| !v.is_empty()) { return None; }
             let mut sink = DeviceSinkBuilder::open_default_sink().ok()?;
             sink.log_on_drop(false); // it would print over the game screen on quit
             let (one, rate) = (NonZero::new(1).unwrap(), NonZero::new(RATE).unwrap());
@@ -140,6 +141,10 @@ mod device {
         }
 
         pub fn play(&self, s: Sfx) { self.sink.mixer().add(self.sounds[s as usize].clone()); }
+
+        /// Every sound turned into silence, so a test can play on the real device.
+        #[cfg(test)]
+        pub fn mute(&mut self) { self.sounds.fill(SamplesBuffer::new(NonZero::new(1).unwrap(), NonZero::new(RATE).unwrap(), vec![0.0; 99])); }
     }
 }
 
@@ -173,5 +178,13 @@ mod tests {
     fn bell_only_for_loud_sounds_without_audio() {
         assert!(!play(&None, &[Sfx::Laser, Sfx::Laser]));
         assert!(play(&None, &[Sfx::Laser, Sfx::Boom]));
+    }
+
+    #[test]
+    #[cfg(feature = "sound")]
+    fn no_bell_when_there_is_a_sound_device() {
+        let Some(mut a) = Audio::new() else { return }; // no device here, or NO_SOUND
+        a.mute();
+        assert!(!play(&Some(a), &ALL));
     }
 }

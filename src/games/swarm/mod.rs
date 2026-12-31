@@ -441,8 +441,6 @@ impl Game for Swarm {
         let sy = |y: f32| 1 + y.round() as i32; // field row 0 is screen row 1, under the HUD
         let blink = self.tick / 4 % 2 == 0;
 
-        let hud = format!("SCORE {:06}  HI {:06}  SHIPS {}  STAGE {}", self.score, hi, self.lives, self.stage);
-        scr.put(ox, 0, &hud, C_CYAN);
         if ox > 0 {
             for r in 1..scr.h as i32 { scr.put(ox - 1, r, "|", C_BLUE); scr.put(ox + FW as i32, r, "|", C_BLUE); }
         }
@@ -487,6 +485,11 @@ impl Game for Swarm {
             scr.put(x - 1, y, "/A\\", C_WHITE);
             scr.put(x, y, "A", C_RED);
         }
+
+        // the HUD goes last, so sparks and flyers never cover it
+        scr.fill(0, 0, scr.w, 1);
+        let hud = format!("SCORE {:06}  HI {:06}  SHIPS {}  STAGE {}", self.score, hi, self.lives, self.stage);
+        scr.put(ox, 0, &hud, C_CYAN);
 
         let mid = scr.h as i32 / 2 + 1;
         if self.stage_t < 70 && self.clear == 0 {
@@ -575,6 +578,10 @@ mod tests {
         assert!(!g.shielded(e), "the shield goes with the commander");
         g.struck(e);
         assert!(!g.enemies[e].alive);
+        for (frames, left) in [(39, 1), (1, 0)] { // the points of a diving commander show for 40 frames
+            for _ in 0..frames { g.update(&mut vec![]); }
+            assert_eq!(g.pops.len(), left);
+        }
     }
 
     #[test]
@@ -598,5 +605,64 @@ mod tests {
         g.draw(&mut scr, 0);
         assert!(scr.text().contains("SCORE"));
         assert_eq!(g.py(), 18.0);
+    }
+
+    /// What the screen shows now.
+    fn view(g: &Swarm) -> String {
+        let mut scr = Screen::new(80, 24);
+        g.draw(&mut scr, 0);
+        scr.text()
+    }
+
+    #[test]
+    fn challenge_stage_counts_hits_and_pays_a_bonus() {
+        for (hits, bonus) in [(CHALLENGE_N, 10_000), (7, 700)] {
+            let mut g = Swarm::new(80, 24, 1);
+            g.stage = 2;
+            g.start_stage();
+            assert!(view(&g).contains("CHALLENGE STAGE"));
+            g.enemies.clear();
+            g.hits = hits;
+            g.update(&mut vec![]);
+            assert_eq!(g.score, bonus);
+            assert!(view(&g).contains(&format!("HITS {hits}   BONUS {bonus}")));
+            assert_eq!(view(&g).contains("PERFECT!"), hits == CHALLENGE_N);
+        }
+    }
+
+    #[test]
+    fn a_normal_stage_pays_no_bonus_and_the_next_one_starts() {
+        let mut g = Swarm::new(80, 24, 1);
+        g.enemies.clear();
+        for _ in 0..91 { g.update(&mut vec![]); }
+        assert_eq!((g.score, g.stage, g.enemies.is_empty()), (0, 2, false));
+    }
+
+    #[test]
+    fn a_ram_costs_the_ship_and_the_enemy() {
+        let mut g = Swarm::new(80, 24, 1);
+        g.dive(0, 30.0, 1.0, None); // a commander: a ram kills it in one go
+        let end = (g.px, g.py());
+        g.enemies[0].path = vec![[end; 4], [end; 4]];
+        g.enemies[0].t = 0.0;
+        g.update(&mut vec![]);
+        assert_eq!((g.lives, g.alive(), g.enemies[0].alive), (2, false, false));
+    }
+
+    #[test]
+    fn bubbles_show_and_share_a_side_and_nothing_covers_the_score() {
+        let mut g = Swarm::new(80, 24, 1);
+        g.stage_t = 100; // no banner
+        for (j, x, y) in [(0, 10.0, 5.0), (4, 30.0, 10.0), (5, 34.0, 10.0), (6, 40.0, -1.0)] {
+            g.dive(j, 30.0, 1.0, (j > 0).then_some(0));
+            (g.enemies[j].x, g.enemies[j].y) = (x, y);
+        }
+        assert!(g.shielded(4));
+        g.stars.clear();
+        g.sparks = (0..FW as i32).map(|x| Spark { x: x as f32, y: -1.0, vx: 0.0, vy: 0.0, life: 20 }).collect();
+        let v = view(&g);
+        let row: Vec<char> = v.lines().nth(11).unwrap().chars().filter(|c| "(|)".contains(*c)).collect();
+        assert_eq!(row.iter().collect::<String>().trim_matches('|'), "(|)", "{v}");
+        assert!(!v.lines().next().unwrap().contains(['*', '[', ']']), "{v}");
     }
 }
