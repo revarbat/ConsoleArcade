@@ -41,7 +41,7 @@ These keys work in every game:
 | `w` `a` `s` `d` | Same as the arrows ↑ ← ↓ → |
 | Space | Start (on a title screen) |
 | `p` | Pause / resume |
-| `q` | Back: game → title screen → menu → quit |
+| `q` | Back: game → title screen → menu → quit. During a game it asks first: `y` quits, `n` plays on |
 | Ctrl-C | Quit at once |
 
 ### The games

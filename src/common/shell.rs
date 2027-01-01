@@ -177,12 +177,21 @@ pub fn draw_pause(scr: &mut Screen, info: &Info, blink: bool) {
     scr.put_center(y + h - 2, "p = resume    q = title", C_YELLOW);
 }
 
+/// Asks before a game in progress is thrown away.
+fn draw_quit(scr: &mut Screen, blink: bool) {
+    let y = (scr.h as i32 - 7) / 2;
+    scr.fill((scr.w as i32 - 40) / 2, y, 40, 7);
+    scr.put_center(y + 1, "QUIT THIS GAME?", if blink { C_YELLOW } else { C_ORANGE });
+    scr.put_center(y + 3, "Your score will not be saved.", C_TEXT);
+    scr.put_center(y + 5, "Y = quit    N = keep playing", C_YELLOW);
+}
+
 /// Plays until the player goes back to the title (Some) or quits (None).
 fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
     let mut g = (info.make)(ctx.scr.w, ctx.scr.h, super::seed());
     let mut size = (ctx.scr.w, ctx.scr.h);
     let mut sfx = vec![Sfx::Start];
-    let (mut paused, mut over_for, mut name): (bool, u32, Option<String>) = (false, 0, None);
+    let (mut paused, mut quitting, mut over_for, mut name): (bool, bool, u32, Option<String>) = (false, false, 0, None);
     loop {
         let keys = ctx.frame()?;
         if (ctx.scr.w, ctx.scr.h) != size {
@@ -199,7 +208,11 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
                 continue;
             }
             match k {
-                Key::Char(b'q' | b'Q') => return Some(()),
+                Key::Char(b'y' | b'Y') if quitting => return Some(()),
+                Key::Char(b'n' | b'N') if quitting => quitting = false,
+                _ if quitting => {}
+                Key::Char(b'q' | b'Q') if over_for > 0 => return Some(()),
+                Key::Char(b'q' | b'Q') => quitting = true,
                 Key::Char(b'p' | b'P') if over_for == 0 => paused = !paused,
                 // a short wait, so fire held down at the end doesn't skip the game over screen
                 Key::Char(b' ') if over_for > 45 && name.is_none() => {
@@ -211,10 +224,11 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
                 _ => {}
             }
         }
-        if !paused { g.update(&mut sfx); }
+        if !paused && !quitting { g.update(&mut sfx); }
         if g.over() {
             if over_for == 0 && scores::qualifies(table, g.score()) { name = Some(String::new()); }
             over_for += 1;
+            quitting = false; // it ended in the same frame as the q
         }
 
         let hi = scores::best(table).max(g.score());
@@ -223,7 +237,9 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
         scr.clear();
         g.draw(scr, hi);
         let blink = tick / 8 % 2 == 0;
-        if paused {
+        if quitting {
+            draw_quit(scr, blink);
+        } else if paused {
             draw_pause(scr, info, blink);
         } else if over_for > 0 {
             // a panel over the last frame of the game
@@ -329,7 +345,31 @@ mod tests {
             out.contains("stub") && !out.contains("G A M E")
         });
         assert!(again);
+        // q asks first; no other key gets through to the game
+        LOG.lock().unwrap().clear();
         press(b"q");
+        see("QUIT THIS GAME?");
+        press(b"xpq n");
+        see("stub hi 70.");
+        paper.0.lock().unwrap().clear();
+        std::thread::sleep(FRAME * 5);
+        assert!(!String::from_utf8_lossy(&paper.0.lock().unwrap()).contains("QUIT"), "n plays on");
+        // from the pause screen, n goes back to the pause screen
+        press(b"pq");
+        see("QUIT THIS GAME?");
+        press(b"n");
+        see("P A U S E D");
+        assert!(LOG.lock().unwrap().is_empty());
+        // once the game is over there is nothing to lose: q leaves at once
+        press(b"px");
+        see("NEW HIGH SCORE!");
+        press(b"me\r");
+        see("space = play again");
+        press(b"q");
+        see("press SPACE to start");
+        press(b" ");
+        see("stub hi 70.");
+        press(b"qy");
         see("press SPACE to start");
         press(b"q"); // to the menu, and into the game again
         see("press SPACE to start");

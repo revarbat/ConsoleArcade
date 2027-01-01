@@ -49,8 +49,8 @@ fn terminal(name: &str, (w, h): (u32, u32), env: &[(&str, &str)], cmd: &str, key
 
 #[test]
 fn menu_to_game_and_back() {
-    let out = terminal("menu", (80, 24), &[], "$ARCADE", &["x", "\x1b[A", "s", "w", "\x1b[B", " ", "x", " ", "\x1b[C", " ", "p", "p", "q", "q", "q"]);
-    for want in ["METEORS", "CRYPT", "HIGH SCORES", "none yet", "press SPACE to start", "P A U S E D"] { assert!(out.contains(want), "no {want:?}"); }
+    let out = terminal("menu", (80, 24), &[], "$ARCADE", &["x", "\x1b[A", "s", "w", "\x1b[B", " ", "x", " ", "\x1b[C", " ", "p", "p", "q", "y", "q", "q"]);
+    for want in ["METEORS", "CRYPT", "HIGH SCORES", "none yet", "press SPACE to start", "P A U S E D", "QUIT THIS GAME?"] { assert!(out.contains(want), "no {want:?}"); }
     assert!(out.contains("\x1b[38;5;"), "256 colours");
     assert!(out.contains("\x1b[?1049h") && out.contains("\x1b[?1049l") && out.contains("\x1b[?25h"), "the screen is put back as it was");
     assert!(out.trim_end().ends_with("exit 0"));
