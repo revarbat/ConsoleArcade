@@ -693,7 +693,7 @@ pub static LICH: Art = Art { tall: 1.0, col: 141, fill: Some(54), tints: &[("oO"
  | === | !
  /_/=\_\ !
 "#, "*M*M*\n(O%O)$\n/=*=\\!\n/_=_\\!", "MMM\nO^O\n/_\\"] };
-/// Raises a rune, for gold.
+/// The shrine: fills ammo and magic, for gold.
 /// Spikes out of the floor.
 pub static SPIKES: Art = Art { tall: 0.4, col: 250, fill: None, tints: &[], sizes: &[r#"
   ^    ^    ^    ^
@@ -1197,7 +1197,109 @@ pub static STEAM: [Art; 2] = [
     Art { tall: 0.8, col: 250, fill: Some(244), tints: &[], sizes: &["     .--.   .-.\n  .-(    )-(   ).\n (      .    )   )\n(   .--.   (    .-)\n (  (   )   )  (   )\n(  .     )  .-. '  )\n '-(   .-'--'  )-'\n    '-'      '-'", "   .-. .-.\n .(   )   )\n(   .  ( .-)\n '(   ) )  )\n   '-'--'-'", " .-.-.\n(  )  )\n '-'-'", "(~)"] },
     Art { tall: 0.8, col: 250, fill: Some(244), tints: &[], sizes: &["   .-.    .--.\n  (   )--(    )-.\n(    )   .      )\n (-.    )   .--.  )\n(   )  (   (   ) )\n (  ' .-.  )     .)\n  '-(  '--'-.   )-'\n     '-'      '-'", "  .-. .-.\n (   (   ).\n(-. )  .   )\n (  ( (   )'\n  '-'--'-'", "  .-.-.\n (  (  )\n  '-'-'", "(~)"] },
 ];
-pub static ELIXIR: Art = Art { tints: &[("%", 33), ("*", 117)], ..POTION };
+/// One colour for each sort, in the order of gear::Potion.
+pub static POTIONS_ART: [Art; 6] = [
+    Art { tall: 0.26, ..POTION },
+    Art { tints: &[("%", 130), ("*", C_GOLD)], ..POTION },
+    Art { tints: &[("%", 33), ("*", 117)], ..POTION },
+    Art { tints: &[("%", C_ORANGE), ("*", C_YELLOW)], ..POTION },
+    Art { tints: &[("%", C_LIGHT_CYAN), ("*", C_WHITE)], ..POTION },
+    Art { tints: &[("%", C_YELLOW), ("*", C_WHITE)], ..POTION },
+];
+pub static MACE: Art = Art { tall: 0.42, col: 250, fill: Some(244), tints: &[("#", 130), ("o", C_GOLD), ("~", 243)], sizes: &[r#"
+   .-^-.
+  <     >
+  <     >
+   '-v-'
+     #
+     #
+     #
+     o
+  ~~~~~~~
+"#, r#"
+ .^.
+<   >
+ 'v'
+  #
+  #
+ ~~~
+"#, "<O>\n #\n~~~", "o"] };
+pub static SPEAR: Art = Art { tall: 0.55, col: 252, fill: None, tints: &[("#", 130), ("~", 243)], sizes: &[r#"
+    ^
+   / \
+   \ /
+    V
+    #
+    #
+    #
+    #
+    #
+ ~~~~~~~
+"#, r#"
+  ^
+ / \
+  V
+  #
+  #
+  #
+ ~~~
+"#, " ^\n #\n #\n~~~", "!"] };
+pub static BOW: Art = Art { tall: 0.42, col: 137, fill: None, tints: &[("|", C_WHITE), ("~", 243)], sizes: &[r#"
+   .--.
+  /   |
+ /    |
+(     |
+(     |
+ \    |
+  \   |
+   '--'
+ ~~~~~~~
+"#, r#"
+  .-.
+ /  |
+(   |
+ \  |
+  '-'
+ ~~~~
+"#, " /|\n( |\n \\|", ")"] };
+const STICK: Art = Art { tall: 0.42, col: 130, fill: None, tints: &[], sizes: &[r#"
+  '  .  '
+   \ | /
+ - -(*)- -
+   / | \
+     #
+     #
+     #
+     #
+  ~~~~~~~
+"#, r#"
+ \ | /
+--(*)--
+ / | \
+   #
+   #
+ ~~~~~
+"#, "\\|/\n-*-\n #", "\\*/\n #", "*"] };
+/// Wands and staves, in the order of magic::Element.
+pub static WANDS: [Art; 4] = [
+    Art { tints: &[("*", C_WHITE), ("'.\\/|()-", C_ORANGE), ("~", 243)], ..STICK },
+    Art { tints: &[("*", C_WHITE), ("'.\\/|()-", C_LIGHT_CYAN), ("~", 243)], ..STICK },
+    Art { tints: &[("*", C_WHITE), ("'.\\/|()-", C_YELLOW), ("~", 243)], ..STICK },
+    Art { tints: &[("*", C_WHITE), ("'.\\/|()-", C_PINK), ("~", 243)], ..STICK },
+];
+pub static QUIVER: Art = Art { tall: 0.26, col: C_TEXT, fill: None, tints: &[("#", 130), ("v", C_RED)], sizes: &[r#"
+ vv  vv  vv
+  \\ || //
+   #####
+   #####
+   '###'
+"#, r#"
+ v v v
+  \|/
+  ###
+"#, "\\|/\n #", "/"] };
+pub static PEBBLES: Art = Art { tall: 0.13, col: 249, fill: None, tints: &[], sizes: &["  .-.\n (_)(_)", "(_)o", "o"] };
+
 /// Stands over the stairs, so you can tell them from afar.
 pub static SIGN: Art = Art { tall: 0.2, col: C_GOLD, fill: None, tints: &[("v", C_WHITE)], sizes: &["\\  v  /\n \\ v /\n  \\v/", "\\v/", "v"] };
 /// More health for good, on a plinth.
@@ -1227,54 +1329,10 @@ pub static HEART: Art = Art { tall: 0.62, col: C_RED, fill: Some(C_RED), tints: 
   'V'
  [===]
 "#, "(V)\n[=]"] };
-/// More mana for good.
-pub static CRYSTAL: Art = Art { tall: 0.62, col: 45, fill: Some(38), tints: &[("*", C_WHITE), ("[]=I", 250), ("'", 159)], sizes: &[r#"
- '      /\      '
-       /  \
-   '  / *  \
-     /   |  \  '
-    |    |   |
-    |  * |   |
-  '  \   |  /  '
-      \  | /
-   [=============]
-     I I I I I I
-   [=============]
-"#, r#"
-'   /\    '
-   /* \
-  |  | |  '
-' | *| |
-   \ |/
- [=======]
-  I I I I
-"#, r#"
-  /\
- |* |
-  \/
- [===]
-"#, "/\\\n[]"] };
-pub static RUNE_STONE: Art = Art { tall: 0.5, col: 250, fill: Some(243), tints: &[("*", C_WHITE), ("%", C_PINK)], sizes: &[r#"
-    .--.
-  .'    '.
- /   %    \
-|   %%%    |
-|    %     |
-|   % %    |
-|  *       |
-|__________|
-"#, r#"
-  .--.
- / %% \
-| %  % |
-|  %%  |
-|______|
-"#, " .-.\n|%%%|\n|___|", "[%]"] };
-
 const BLAST: &[(&str, u8)] = &[("@", C_YELLOW), ("#", C_WHITE), ("'.,", C_RED), ("~", 242)];
 const SPARK: &[(&str, u8)] = &[("*", C_WHITE), ("'.,", 185)];
 const SOUL: &[(&str, u8)] = &[("+", C_WHITE), ("'.,", C_PURPLE)];
-/// What a rune does to a square, from first flash to last wisp. In the order of the runes.
+/// What an element does to a square, from first flash to last wisp. In the order of magic::Element.
 pub static BURSTS: [[Art; 3]; 4] = [
     [
         Art { tall: 0.4, col: C_ORANGE, fill: None, tints: BLAST, sizes: &[" .***.\n*@###@*\n*#####*\n*@###@*\n '***'", ".*.\n*#*\n'*'", "*"] },
@@ -1386,7 +1444,7 @@ mod tests {
     fn fit_picks_the_biggest_that_fits() {
         assert_eq!(SKELETON.fit(9.3).len(), 9);
         assert_eq!(SKELETON.fit(0.1).len(), 2, "never nothing");
-        for a in [&RAT, &SKELETON, &ARCHER, &GHOST, &TROLL, &MAGE, &DRAGON, &BAT[0], &BAT[1], &SLIME, &SPIDER, &MINOTAUR, &KNIGHT, &MIMIC, &NECROMANCER, &LICH, &ALTAR, &WRAITH, &SKELETON_UP, &TROLL_UP, &RAT_UP, &GHOST_UP, &SPIDER_UP, &MINOTAUR_UP, &KNIGHT_UP, &DRAGON_UP, &BONES, &WEB, &ARROW, &FIRE, &GOLD, &POTION, &HEART, &CRYSTAL, &RUBBLE, &SPIKES, &SCROLL, &BLADE, &MAIL] {
+        for a in [&RAT, &SKELETON, &ARCHER, &GHOST, &TROLL, &MAGE, &DRAGON, &BAT[0], &BAT[1], &SLIME, &SPIDER, &MINOTAUR, &KNIGHT, &MIMIC, &NECROMANCER, &LICH, &ALTAR, &WRAITH, &SKELETON_UP, &TROLL_UP, &RAT_UP, &GHOST_UP, &SPIDER_UP, &MINOTAUR_UP, &KNIGHT_UP, &DRAGON_UP, &BONES, &WEB, &ARROW, &FIRE, &GOLD, &POTION, &HEART, &RUBBLE, &SPIKES, &SCROLL, &BLADE, &MAIL, &MACE, &SPEAR, &BOW, &WANDS[0], &QUIVER, &PEBBLES, &POTIONS_ART[3]] {
             assert!(a.sizes.windows(2).all(|p| p[0].trim().lines().count() >= p[1].trim().lines().count()), "sizes go down");
         }
     }

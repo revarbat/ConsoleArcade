@@ -1,0 +1,22 @@
+# . normal   + weak   - resists   0 immune
+# Cut Crush Pierce Fire Freeze Shock
+Rat          .+.+-+
+Bat          .--+.+
+Skeleton     .+-.00
+Slime        .0.++.
+Slimelet     .0.++.
+Archer       ...+.+
+Spider       .+.+.+
+Ghost        ---..+
+Troll        .--+.+
+Knight       --+..+
+Mage         +.+--+
+Minotaur     ..++-.
+Hydra        .--+-.
+Wraith       ---+.+
+Necromancer  .-.+.+
+Mimic        .+.+..
+Fire dragon  ..+--.
+Ice dragon   ..++-.
+Storm dragon ..+..-
+Lich         .+-.0.
