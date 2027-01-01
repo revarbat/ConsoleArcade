@@ -1,17 +1,17 @@
 # Melee           floor  damage type   wait   reach
 short sword       1      3      cut    8      1
-dagger            1      2      pierce 5      1
-mace              1      4      crush  11     1
+dagger            1      2      pierce 7      1
+mace              1      5      crush  10     1
 spear             2      3      pierce 10     2
 hand axe          2      4      cut    10     1
 long sword        4      4      cut    8      1
-halberd           5      5      cut    14     2
-war hammer        5      7      crush  15     1
+halberd           5      5      cut    11     2
+war hammer        5      7      crush  12     1
 great sword       7      7      cut    13     1
 # Ranged          floor  damage type   wait   range  shots  refill
-short bow         1      2      pierce 16     6      -      -
-sling             1      2      crush  14     5      -      -
-long bow          3      3      pierce 16     9      -      -
+short bow         1      3      pierce 16     6      -      -
+sling             1      3      crush  14     5      -      -
+long bow          3      4      pierce 16     9      -      -
 crossbow          4      7      pierce 34     8      -      -
 wand of fire      1      5      fire   12     7      6      7
 wand of frost     1      2      freeze 12     7      8      5
@@ -25,9 +25,9 @@ staff of storms   6      6      shock  18     5      3      16
 healing           2      8      -      -
 might             2      20     -      -
 charging          1      -      -      -
-fire              2      7      1      60
-freeze            2      3      1      60
-lightning         2      7      2      60
+fire              2      7      1      30
+freeze            2      3      1      30
+lightning         2      7      2      30
 # Scrolls         chance power
 upgrade           4      -
 strength          1      -
