@@ -42,6 +42,7 @@ fn logo() -> Vec<String> {
 
 const MAX_HP: i32 = 20; // at the start
 const WARD_FRAMES: u32 = 360;
+const NO_FREEZE: &str = "won't freeze yet";
 const THAW_FRAMES: u32 = 120; // after a freeze, the next one doesn't hold
 const CHILL_FRAMES: u32 = 75;
 const SHOCK_FRAMES: u32 = 60;
@@ -157,7 +158,7 @@ impl Monster {
     /// Deeper floors make every kind a little tougher.
     fn new(kind: Kind, x: i32, y: i32, floor: u32) -> Monster {
         let st = kind.stats();
-        let hp = st.hp + (floor as i32 - 1) / 2;
+        let hp = st.hp + (floor as i32 - 1);
         Monster { kind, x, y, hp, max_hp: hp, dmg: st.dmg + (floor as i32 - 1) / 2, cd: st.speed, hurt: 0, glide: (0, 1, (0, 0)), frozen: 0, burn: 0, thawed: 0, raised: false, lunge: 0, charge: None, dazed: 0, hiding: kind == Kind::Mimic, hunts: false, undead: false, chant: None, faces: None, breath: 0, inhale: None, heads: 3, stumps: 0, regrow: 0, element: Element::Fire }
     }
 
@@ -176,8 +177,9 @@ impl Monster {
 }
 
 /// `burst`: it blows up all around. `range`: squares it still flies.
+/// `brand`: an element that the bow adds.
 /// `web`: it does no harm, but holds you where you stand.
-struct Missile { x: i32, y: i32, d: (i32, i32), dmg: i32, mine: bool, harm: Harm, burst: bool, web: bool, cd: u32, range: u32 }
+struct Missile { x: i32, y: i32, d: (i32, i32), dmg: i32, mine: bool, harm: Harm, brand: Option<Element>, burst: bool, web: bool, cd: u32, range: u32 }
 const FAR: u32 = 99;
 
 impl Missile {
@@ -255,7 +257,7 @@ pub struct Crypt {
     /// The tab and slot picked in the pack, and that you are picking what to upgrade.
     tab: usize,
     row: usize,
-    upgrading: bool,
+    upgrading: Option<Loot>,
     /// Your armor, melee and ranged weapons: the first of each is the one you use.
     gear: [Vec<Gear>; 3],
     potions: Vec<Potion>,
@@ -340,7 +342,7 @@ impl Crypt {
     fn new(_w: usize, _h: usize, seed: u64) -> Crypt {
         let mut rng = Rng::new(seed);
         let (map, pos) = map::generate(&mut rng);
-        let mut g = Crypt { map, pos, dir: Dir::N, turn: 0.0, glide: (0, (0, 0)), step_cd: 0, show_map: false, show_pack: false, tab: MELEE, row: 0, upgrading: false, gear: [0, 1, 2].map(|sort| vec![Gear::plain(sort, 0)]), potions: vec![Potion::Healing], scrolls: vec![], ammo: [20, 0, 0], extra: 0, throwing: None, might: 0, shoot_cd: 0, aim: 0, sight: 0, bubble: 0, disarmed: 0, fade: 0, hp: MAX_HP, max_hp: MAX_HP, gold: 0, floor: 1, score: 0,
+        let mut g = Crypt { map, pos, dir: Dir::N, turn: 0.0, glide: (0, (0, 0)), step_cd: 0, show_map: false, show_pack: false, tab: MELEE, row: 0, upgrading: None, gear: [0, 1, 2].map(|sort| vec![Gear::plain(sort, 0)]), potions: vec![Potion::Healing], scrolls: vec![], ammo: [20, 0, 0], extra: 0, throwing: None, might: 0, shoot_cd: 0, aim: 0, sight: 0, bubble: 0, disarmed: 0, fade: 0, hp: MAX_HP, max_hp: MAX_HP, gold: 0, floor: 1, score: 0,
             monsters: vec![], missiles: vec![], items: vec![], bones: vec![], ward: 0, ward_left: 0, cloak: 0, cloak_dmg: 0, chill: 0, stuck: 0, slippery: 0, zones: vec![], paths: (vec![], (-1, -1)), door_paths: vec![], stay: 0, stairs: None, altar: None, won: false, show_end: false, end_in: 0, fx: vec![], dying: vec![], bolts: vec![], pops: vec![], blessed: 0, early: None, swing: 0, hurt: 0, slash: (0, None), warn: None,
             msg: (String::new(), 0), sfx: vec![], tick: 0, rng };
         g.populate();
@@ -500,6 +502,23 @@ impl Crypt {
         true
     }
 
+    /// Your weapon hits what stands on p: with its steel, and with the element a potion put on it.
+    fn blow(&mut self, p: (i32, i32), dmg: i32, by: Harm, brand: Option<Element>) {
+        let mut hits = vec![(dmg, by)];
+        let old = self.pops.len();
+        if let Some(e) = brand {
+            // fire comes first, to seal what the steel cuts; ice last, or the steel would break it at once
+            hits.insert(if e == Element::Fire { 0 } else { 1 }, (brand_dmg(e), Harm::Magic(e)));
+            self.flash(p, e);
+        }
+        for (dmg, by) in hits { if let Some(i) = self.monster_at(p.0, p.1) { self.hit_monster(i, dmg, by); } }
+        if let Some(e) = brand {
+            // one pop for both
+            let text: Vec<String> = self.pops.drain(old..).map(|q| q.text).filter(|t| t != NO_FREEZE).collect();
+            self.pops.push(Pop { x: p.0, y: p.1, text: text.join(" + "), col: e.look().1, t: POP_FRAMES });
+        }
+    }
+
     /// Monster i takes a blow.
     fn hit_monster(&mut self, i: usize, dmg: i32, by: Harm) {
         let m = &mut self.monsters[i];
@@ -510,7 +529,7 @@ impl Crypt {
         if by == Harm::Magic(Element::Fire) && k > 0.0 && dmg > 0 { m.burn = if m.kind == Kind::Hydra { 150 } else { 60 }; } // long enough to cut off a few heads
         if by == Harm::Magic(Element::Frost) && k > 0.0 {
             m.burn = 0;
-            if m.thawed > 0 { self.pops.push(Pop { x: m.x + 1, y: m.y, text: "won't freeze yet".into(), col: C_LIGHT_CYAN, t: POP_FRAMES }); }
+            if m.thawed > 0 { self.pops.push(Pop { x: m.x + 1, y: m.y, text: NO_FREEZE.into(), col: C_LIGHT_CYAN, t: POP_FRAMES }); }
             if m.frozen == 0 && m.thawed == 0 { (m.frozen, m.raised) = (if matches!(m.kind, Kind::Dragon | Kind::Lich) { 25 } else { 75 }, false); (m.charge, m.inhale) = (None, None); }
         }
         let dmg = (dmg as f32 * k).ceil() as i32;
@@ -540,7 +559,7 @@ impl Crypt {
             self.bones.push((m.x, m.y));
             if self.bones.len() > 12 { self.bones.remove(0); }
         }
-        if m.kind == Kind::Slime && by != Harm::Magic(Element::Fire) {
+        if m.kind == Kind::Slime && by != Harm::Magic(Element::Fire) && m.burn == 0 {
             // it falls in two, unless it was burnt
             let near = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].map(|d| (m.x + d.0, m.y + d.1));
             for (x, y) in near.into_iter().filter(|p| self.can_enter(Kind::Skeleton, p.0, p.1)).take(2).collect::<Vec<_>>() {
@@ -563,8 +582,8 @@ impl Crypt {
             if p == self.pos { break; }
         }
         self.sfx.push(Sfx::Laser);
-        if path.contains(&self.pos) && self.hit_player(4, from) {
-            self.shoot_cd = SHOCK_FRAMES;
+        if path.contains(&self.pos) && self.hit_player(4, from, Some(Element::Storm)) {
+            self.shoot_cd = (SHOCK_FRAMES as f32 * self.let_in(Some(Element::Storm))) as u32;
             self.say("shocked! you can't shoot for a moment");
         }
         path.reverse(); // drawn from low down at your end up to its jaws
@@ -600,10 +619,10 @@ impl Crypt {
     }
 
     /// You take a blow. False if a ward soaked up all of it.
-    fn hit_player(&mut self, dmg: i32, from: (i32, i32)) -> bool {
+    fn hit_player(&mut self, dmg: i32, from: (i32, i32), by: Option<Element>) -> bool {
         if self.hp <= 0 || self.end_in > 0 { return false; }
         if self.bubble > 0 { self.sfx.push(Sfx::Pump); return false; }
-        let dmg = self.armored(dmg);
+        let dmg = self.armored(dmg, by);
         let soaked = dmg.min(self.ward);
         self.ward -= soaked;
         if soaked == dmg { self.sfx.push(Sfx::Pump); return false; }
@@ -669,7 +688,7 @@ impl Crypt {
             if to == self.pos {
                 self.monsters[i].charge = None;
                 (self.monsters[i].lunge, self.monsters[i].cd) = (LUNGE_FRAMES, 45);
-                if self.hit_player(dmg, (x, y)) { self.slash = (8, self.side_of((x, y))); }
+                if self.hit_player(dmg, (x, y), None) { self.slash = (8, self.side_of((x, y))); }
             } else if self.can_enter(Kind::Skeleton, to.0, to.1) {
                 let m = &mut self.monsters[i];
                 (m.x, m.y, m.cd, m.glide) = (to.0, to.1, CHARGE_FRAMES, (CHARGE_FRAMES, CHARGE_FRAMES, d));
@@ -691,7 +710,7 @@ impl Crypt {
             let element = self.monsters[i].element;
             if element == Element::Storm { self.storm_breath((x, y), d); } else {
             for k in 0..BREATH as u32 {
-                self.missiles.push(Missile { x, y, d, dmg: 2, mine: false, harm: Harm::Magic(element), burst: false, web: false, cd: MISSILE_FRAMES * (1 + k), range: FAR });
+                self.missiles.push(Missile { x, y, d, dmg: 2, mine: false, harm: Harm::Magic(element), brand: None, burst: false, web: false, cd: MISSILE_FRAMES * (1 + k), range: FAR });
             }
             self.sfx.push(Sfx::Dive);
             }
@@ -716,7 +735,7 @@ impl Crypt {
             let m = &mut self.monsters[i];
             if !m.raised { (m.raised, m.cd) = (true, wind_up(kind)); return; }
             (m.raised, m.lunge, m.cd) = (false, LUNGE_FRAMES, (st.speed * 2).max(30)); // a blow takes longer than a step
-            let hurt = self.hit_player(dmg, (x, y));
+            let hurt = self.hit_player(dmg, (x, y), None);
             if hurt { self.slash = (8, self.side_of((x, y))); }
             if hurt && kind == Kind::Wraith {
                 // it feeds on magic
@@ -769,13 +788,13 @@ impl Crypt {
         let ranged = matches!(kind, Kind::Lich | Kind::Archer | Kind::Mage | Kind::Necromancer);
         if ranged && dist <= 8 && self.clear_line((x, y)) && self.rng.below(2) == 0 {
             let fire = kind != Kind::Archer;
-            self.missiles.push(Missile { x, y, d: (dx.signum(), dy.signum()), dmg: if matches!(kind, Kind::Mage | Kind::Lich) { 4 } else { 2 }, mine: false, harm: match kind { Kind::Mage => Harm::Magic(Element::Fire), Kind::Necromancer => Harm::Magic(Element::Spirit), Kind::Lich => Harm::Magic([Element::Fire, Element::Frost, Element::Spirit][self.rng.below(3)]), _ => Harm::Pierce }, burst: false, web: false, cd: MISSILE_FRAMES, range: FAR });
+            self.missiles.push(Missile { x, y, d: (dx.signum(), dy.signum()), dmg: if matches!(kind, Kind::Mage | Kind::Lich) { 4 } else { 2 }, mine: false, harm: match kind { Kind::Mage => Harm::Magic(Element::Fire), Kind::Necromancer => Harm::Magic(Element::Spirit), Kind::Lich => Harm::Magic([Element::Fire, Element::Frost, Element::Spirit][self.rng.below(3)]), _ => Harm::Pierce }, brand: None, burst: false, web: false, cd: MISSILE_FRAMES, range: FAR });
             self.sfx.push(if fire { Sfx::Thrust } else { Sfx::Laser });
             self.monsters[i].cd = 40;
             return;
         }
         if kind == Kind::Spider && dist <= 5 && self.stuck == 0 && self.clear_line((x, y)) && self.rng.below(3) == 0 {
-            self.missiles.push(Missile { x, y, d: (dx.signum(), dy.signum()), dmg: 0, mine: false, harm: Harm::Pierce, burst: false, web: true, cd: MISSILE_FRAMES, range: FAR });
+            self.missiles.push(Missile { x, y, d: (dx.signum(), dy.signum()), dmg: 0, mine: false, harm: Harm::Pierce, brand: None, burst: false, web: true, cd: MISSILE_FRAMES, range: FAR });
             self.sfx.push(Sfx::Dive);
             self.monsters[i].cd = 35;
             return;
@@ -831,7 +850,7 @@ impl Crypt {
         let far = (p.0 + f.0, p.1 + f.1);
         let foe = self.monster_at(p.0, p.1).or_else(|| self.monster_at(far.0, far.1).filter(|_| b.reach > 1 && self.map.open(p.0, p.1) && self.map.open(far.0, far.1)));
         match foe {
-            Some(i) => if !self.blocks(i) { self.hit_monster(i, self.melee_dmg(), b.harm) },
+            Some(i) => if !self.blocks(i) { self.blow((self.monsters[i].x, self.monsters[i].y), self.melee_dmg(), b.harm, self.worn(MELEE).brand) },
             None => if self.map.open(p.0, p.1) { self.sfx.push(Sfx::Thrust); } else if self.open_door(p) { self.spring(p); } else if !self.break_door(p) { self.sfx.push(Sfx::Hit); }
         }
     }
@@ -844,12 +863,12 @@ impl Crypt {
         match trap {
             Trap::Spikes => {
                 self.dying.push((&SPIKES, (p.0 as f32, p.1 as f32, 0.0), DYING_FRAMES));
-                self.hit_player(2 + self.floor as i32 / 4, p);
+                self.hit_player(2 + self.floor as i32 / 4, p, None);
                 self.say(if door { "spikes! c disarms a dull door ring" } else { "spikes! c disarms a loose stone" });
             }
             Trap::Flames => {
                 self.zones.push((p, Zone::Fire, 90, 2));
-                self.hit_player(2, p);
+                self.hit_player(2, p, Some(Element::Fire));
                 self.say("a fire trap! get off it");
             }
             Trap::Alarm => {
@@ -941,7 +960,7 @@ impl Crypt {
         let ahead = |k: i32| (pos.0 + d.0 * k, pos.1 + d.1 * k);
         // the open squares straight ahead, up to the first wall or ice wall
         let line: Vec<(i32, i32)> = (1..=7).map(ahead).take_while(|&p| self.map.open(p.0, p.1) && !self.zone_at(p, Zone::Ice)).collect();
-        let bolt = |e, burst| Missile { x: pos.0, y: pos.1, d, dmg: n, mine: true, harm: Harm::Magic(e), burst, web: false, cd: 0, range: 7 };
+        let bolt = |e, burst| Missile { x: pos.0, y: pos.1, d, dmg: n, mine: true, harm: Harm::Magic(e), brand: None, burst, web: false, cd: 0, range: 7 };
         let mut sound = Sfx::Thrust;
         match spell {
             Spell::Firebolt => self.missiles.push(bolt(Element::Fire, false)),
@@ -1020,7 +1039,7 @@ impl Crypt {
             let (p, zone, t, dmg) = self.zones[k];
             if t % 20 != 0 || zone == Zone::Ice { continue; }
             if let Some(i) = self.monster_at(p.0, p.1) { self.hit_monster(i, dmg, Harm::Magic(Element::Fire)); }
-            if p == self.pos && zone == Zone::Fire { self.hit_player(1, p); self.say("you stand in the fire!"); }
+            if p == self.pos && zone == Zone::Fire { self.hit_player(1, p, Some(Element::Fire)); self.say("you stand in the fire!"); }
         }
     }
 
@@ -1074,7 +1093,7 @@ impl Crypt {
             let Some(t) = self.monster_at(x, y) else { return false };
             let ms = self.missiles.remove(i);
             if let Some(r) = ms.harm.element() { self.flash((x, y), r); }
-            if !ms.burst && !self.blocks(t) { self.hit_monster(t, dmg, ms.harm); }
+            if !ms.burst && !self.blocks(t) { self.blow((x, y), dmg, ms.harm, ms.brand); }
             self.land(&ms, (x, y));
         } else {
             if (x, y) != self.pos { return false; }
@@ -1086,8 +1105,8 @@ impl Crypt {
                 self.say("stuck in a web! cut it or burn it");
                 return true;
             }
-            let hurt = self.hit_player(dmg, (x - d.0, y - d.1)); // it came from the square behind it
-            if hurt && ms.harm == Harm::Magic(Element::Frost) { self.chill = CHILL_FRAMES; self.say("chilled! your legs are slow"); }
+            let hurt = self.hit_player(dmg, (x - d.0, y - d.1), ms.harm.element()); // it came from the square behind it
+            if hurt && ms.harm == Harm::Magic(Element::Frost) { self.chill = (CHILL_FRAMES as f32 * self.let_in(Some(Element::Frost))) as u32; self.say("chilled! your legs are slow"); }
         }
         true
     }
@@ -1172,7 +1191,7 @@ impl Crypt {
         for ms in &self.missiles {
             let art = match ms.harm { _ if ms.web => &WEB, Harm::Magic(Element::Frost) => &ICE_BOLT, Harm::Magic(Element::Spirit) => &BURSTS[3][0], Harm::Magic(Element::Storm) => &BURSTS[2][0], Harm::Magic(_) => &FIRE, Harm::Crush => &PEBBLES, _ => &ARROW };
             let (x, y) = ms.at();
-            v.push(Sprite { x, y, art, flash: None, lift: 0.35, mark: None, gone: 0.0, through: false });
+            v.push(Sprite { x, y, art, flash: ms.brand.map(|e| e.look().1), lift: 0.35, mark: None, gone: 0.0, through: false });
         }
         v
     }
@@ -1388,6 +1407,7 @@ impl Game for Crypt {
         // a steady swing that slows down at the end
         self.turn -= self.turn.signum() * (self.turn.abs() * 0.4).clamp(0.03, 0.16).min(self.turn.abs());
         self.glide.0 = self.glide.0.saturating_sub(1);
+        self.wear_off();
         for g in &mut self.gear[RANGED] { *g = Gear { charge: g.charge + 1, ..*g }.topped(); } // wands fill up slowly
         self.cloak = self.cloak.saturating_sub(1);
         (self.shoot_cd, self.aim, self.might) = (self.shoot_cd.saturating_sub(1), self.aim.saturating_sub(1), self.might.saturating_sub(1));
@@ -1499,7 +1519,7 @@ impl Game for Crypt {
         self.draw_aura(scr, x0, top, art[0].len() as i32, true);
         // the sword: held low and pointing ahead, or sweeping across the square in front
         let (held, blade) = (self.worn(MELEE), &BLADES[self.worn(MELEE).kind]);
-        let steel = held.col();
+        let steel = held.brand.map_or(held.col(), |e| e.look().1);
         let (sx, sy) = (x0 + art[0].len() as i32 + 1, h - 3);
         let swung = blade.speed.saturating_sub(self.swing) as usize; // frames into the swing
         let long = (2.0 + h as f32 / 12.0) * if blade.reach > 1 { 1.5 } else if blade.speed < 8 { 0.6 } else { 1.0 };
@@ -1548,7 +1568,7 @@ impl Game for Crypt {
             // the other hand holds up the bow or wand
             let (x, y, g) = (x0 - 3, h - 4, self.worn(RANGED));
             if self.throwing.is_none() && g.shots().is_none() {
-                for (k, row) in [" /|", "( |-", "(-+==>", "( |-", " \\|"].iter().enumerate() { scr.put(x - 2, y - 4 + k as i32, row, if k == 2 { C_WHITE } else { 137 }); }
+                for (k, row) in [" /|", "( |-", "(-+==>", "( |-", " \\|"].iter().enumerate() { scr.put(x - 2, y - 4 + k as i32, row, if k == 2 { g.brand.map_or(C_WHITE, |e| e.look().1) } else { 137 }); }
             } else {
                 let (col, rows) = match (self.throwing.and_then(Potion::thrown), BOWS[g.kind].shot) { (None, Shot::Spell(s, ..)) => (s.element().look().1, ["\\|/", "-*-", "/|\\", " |", " |"]), (t, _) => (t.map_or(C_WHITE, |t| t.0.look().1), [" =", "/ \\", "(%)", "", ""]) };
                 for (k, row) in rows.iter().enumerate() { scr.put(x - 1, y - 4 + k as i32, row, if k < 3 { col } else { 137 }); }
@@ -1611,13 +1631,14 @@ impl Game for Crypt {
         if !page {
             // what each hand does, and how many shots are left
             let (a, b) = (self.worn(MELEE), self.worn(RANGED));
+            let coat = |g: Gear| if g.coat > 0 { format!(" {}s", g.coat.div_ceil(30)) } else { String::new() };
             let (name, left, col) = match (self.throwing, BOWS[b.kind].shot, b.shots()) {
                 (Some(p), ..) => (format!("potion of {}", p.info().0), self.potions.iter().filter(|&&q| q == p).count() as u32, p.thrown().map_or(C_WHITE, |t| t.0.look().1)),
-                (_, Shot::Ammo(ammo, _), _) => (b.name(), self.ammo[ammo as usize], b.col()),
+                (_, Shot::Ammo(ammo, _), _) => (b.name() + &coat(b), self.ammo[ammo as usize], b.col()),
                 (_, Shot::Spell(s, ..), shots) => (b.name(), shots.unwrap_or((0, 0)).0, s.element().look().1),
             };
             let mut x = 1;
-            for (s, col) in [("space ", C_DIM), (&a.name(), a.col()), ("   tab ", C_DIM), (&name, if self.shoot_cd > 0 || left == 0 { C_DIM } else { col }), (&format!(" x{left}"), if left == 0 { C_RED } else { C_TEXT })] {
+            for (s, col) in [("space ", C_DIM), (&a.name(), a.col()), (&coat(a), C_TEXT), ("   tab ", C_DIM), (&name, if self.shoot_cd > 0 || left == 0 { C_DIM } else { col }), (&format!(" x{left}"), if left == 0 { C_RED } else { C_TEXT })] {
                 scr.put(x, h - 1, s, col);
                 x += s.len() as i32;
             }
@@ -2079,7 +2100,7 @@ mod tests {
     #[test]
     fn walking_into_an_arrow_hurts() {
         let mut g = on(&["###", "#.#", "#.#", "#.#", "###"], 1, 3);
-        g.missiles.push(Missile { x: 1, y: 2, d: (0, 1), dmg: 2, mine: false, harm: Harm::Pierce, burst: false, web: false, cd: 1, range: FAR });
+        g.missiles.push(Missile { x: 1, y: 2, d: (0, 1), dmg: 2, mine: false, harm: Harm::Pierce, brand: None, burst: false, web: false, cd: 1, range: FAR });
         g.key(Key::Up); // onto the arrow's square
         for _ in 0..4 { g.update(&mut vec![]); }
         assert_eq!(g.hp, 18);
@@ -2140,7 +2161,7 @@ mod tests {
         let mut rng = Rng::new(seed);
         for t in 0..2000 {
             g.key(keys[rng.below(keys.len())]);
-            if t % 50 == 0 { g.hp = MAX_HP; g.refill(); g.take(Loot::Potion(Potion::ALL[rng.below(6)])); g.take(Loot::Scroll(Scroll::ALL[rng.below(13)])); }
+            if t % 50 == 0 { g.hp = MAX_HP; g.refill(); g.take(Loot::Potion(Potion::ALL[rng.below(6)])); g.take(Loot::Scroll(Scroll::ALL[rng.below(16)])); }
             if g.map.get(g.pos.0, g.pos.1) == Cell::Stairs { g.key(Key::Char(b'>')); }
             g.update(&mut vec![]);
             let (w, h) = [(60, 20), (61, 21), (200, 60), (97, 33)][t / 7 % 4];
@@ -2197,6 +2218,15 @@ mod tests {
         let hp = g.monsters[0].hp;
         g.hit_monster(0, 9, Harm::Magic(Element::Frost));
         assert_eq!((g.monsters[0].hp, g.monsters[0].frozen), (hp, 0));
+    }
+
+    #[test]
+    fn a_new_wall_of_fire_takes_the_place_of_the_old_one() {
+        let mut g = on(&["###", "#.#", "#.#", "#.#", "#.#", "###"], 1, 4);
+        cast(&mut g, Spell::FireWall);
+        for _ in 0..50 { g.update(&mut vec![]); }
+        cast(&mut g, Spell::FireWall);
+        assert!(g.zones.len() == 3 && g.zones.iter().all(|z| z.2 == 180));
     }
 
     #[test]
@@ -2378,7 +2408,7 @@ mod tests {
     #[test]
     fn a_web_holds_you_until_you_burn_it() {
         let mut g = on(&["###", "#.#", "#.#", "#.#", "###"], 1, 3);
-        g.missiles.push(Missile { x: 1, y: 2, d: (0, 1), dmg: 0, mine: false, harm: Harm::Pierce, burst: false, web: true, cd: 0, range: FAR });
+        g.missiles.push(Missile { x: 1, y: 2, d: (0, 1), dmg: 0, mine: false, harm: Harm::Pierce, brand: None, burst: false, web: true, cd: 0, range: FAR });
         g.update(&mut vec![]);
         g.key(Key::Up);
         assert_eq!((g.pos, g.hp), ((1, 3), MAX_HP), "held, not hurt");
@@ -2389,9 +2419,9 @@ mod tests {
 
     /// How good the bot thinks a thing is; 0 = no use now.
     fn worth(g: &Crypt, q: &Gear) -> f32 {
-        let plus = if q.known { q.plus } else { 0 } as f32;
+        let plus = q.brand.map_or(0.0, |e| brand_dmg(e) as f32) + if q.known { q.plus } else { 0 } as f32;
         match q.sort {
-            ARMOR => SUITS[q.kind].guard as f32 + plus + 5.0,
+            ARMOR => SUITS[q.kind].guard as f32 + plus + 5.0 + q.resists.iter().filter(|&&r| r).count() as f32,
             MELEE => (BLADES[q.kind].dmg as f32 + plus) / BLADES[q.kind].speed as f32,
             _ => match BOWS[q.kind].shot {
                 Shot::Ammo(a, _) if g.ammo[a as usize] > 0 => (BOWS[q.kind].dmg as f32 + plus) / BOWS[q.kind].speed as f32,
@@ -2399,6 +2429,13 @@ mod tests {
                 _ => 0.0,
             },
         }
+    }
+
+    /// The potion that the bot wants on its blade: for a strong foe close by that it hurts.
+    fn coats(g: &Crypt) -> Option<usize> {
+        if g.worn(MELEE).brand.is_some() { return None; }
+        let m = g.monsters.iter().find(|m| (m.x - g.pos.0).abs() + (m.y - g.pos.1).abs() <= 3 && matches!(m.kind, Kind::Hydra | Kind::Knight | Kind::Minotaur | Kind::Troll | Kind::Wraith | Kind::Dragon | Kind::Lich))?;
+        g.potions.iter().position(|p| p.thrown().is_some_and(|(e, _)| if m.kind == Kind::Hydra { e == Element::Fire } else { m.takes(Harm::Magic(e)) >= 1.0 }))
     }
 
     /// The tab and slot of what the bot wants to use from its pack.
@@ -2425,6 +2462,7 @@ mod tests {
         if g.gear.iter().flatten().any(|q| q.known && q.cursed) { if let Some(w) = scroll(Scroll::Cleansing) { return Some(w); } }
         if g.extra < 4 { if let Some(w) = scroll(Scroll::Strength) { return Some(w); } }
         if let Some(w) = scroll(Scroll::Mapping) { return Some(w); }
+        for (e, s) in [Scroll::ResistFire, Scroll::ResistFreeze, Scroll::ResistShock].into_iter().enumerate() { if !g.worn(ARMOR).resists[e] { if let Some(w) = scroll(s) { return Some(w); } } }
         for sort in 0..3 {
             if g.gear[sort][0].cursed { continue; }
             let now = worth(g, &g.gear[sort][0]);
@@ -2439,9 +2477,10 @@ mod tests {
         const DIRS: [Dir; 4] = [Dir::N, Dir::E, Dir::S, Dir::W];
         if g.show_end { return Some(Key::Char(b'>')); }
         if g.show_pack {
-            let to = if g.upgrading { (0..3).map(|k| [MELEE, ARMOR, RANGED][k]).find(|&t| g.gear[t][0].plus < 3).map(|t| (t, 0)) } else { wish(g) };
+            let pour = coats(g).filter(|_| g.upgrading.is_none());
+            let to = if let Some(Loot::Potion(_)) = g.upgrading { Some((MELEE, 0)) } else if pour.is_some() { pour.map(|k| (POTIONS, k)) } else if g.upgrading.is_some() { (0..3).map(|k| [MELEE, ARMOR, RANGED][k]).find(|&t| g.gear[t][0].plus < 3).map(|t| (t, 0)) } else { wish(g) };
             let Some((tab, row)) = to else { return Some(Key::Char(b'r')) };
-            return Some(if g.tab != tab { Key::Right } else if g.row < row { Key::Down } else if g.row > row { Key::Up } else { Key::Char(b' ') });
+            return Some(if g.tab != tab { Key::Right } else if g.row < row { Key::Down } else if g.row > row { Key::Up } else { Key::Char(if pour.is_some() { b'c' } else { b' ' }) });
         }
         if g.step_cd > 0 || g.turn.abs() > 0.15 { return None; }
         let face = |d: Dir| if g.dir.right() == d { Key::Right } else { Key::Left };
@@ -2453,12 +2492,12 @@ mod tests {
         if g.stuck == 0 && near.iter().any(|m| m.raised && m.cd < 8 && m.dmg > 2 && m.kind != Kind::Knight) {
             if let Some(&d) = DIRS.iter().find(|&&d| free(next(d)) && !near.iter().any(|m| (m.x, m.y) == next(d))) { return Some(go(d)); }
         }
-        if wish(g).is_some() { return Some(Key::Char(b'r')); }
+        if wish(g).is_some() || coats(g).is_some() { return Some(Key::Char(b'r')); }
         let loaded = g.throwing.is_some() || worth(g, &g.worn(RANGED)) > 0.0;
         let of = match g.throwing.and_then(Potion::thrown) { Some(t) => Some(t.0), None => if let Shot::Spell(s, ..) = BOWS[g.worn(RANGED).kind].shot { Some(s.element()) } else { None } };
         let works = |m: &Monster| loaded && of.is_none_or(|e| m.takes(Harm::Magic(e)) > 0.0);
         // a hydra when you have no fire: run
-        let near: Vec<&Monster> = near.into_iter().filter(|m| m.kind != Kind::Hydra || m.burn > 0 || of == Some(Element::Fire) && loaded || g.stuck > 0).collect();
+        let near: Vec<&Monster> = near.into_iter().filter(|m| m.kind != Kind::Hydra || m.burn > 0 || g.worn(MELEE).brand == Some(Element::Fire) || of == Some(Element::Fire) && loaded || g.stuck > 0).collect();
         if let Some(m) = near.iter().find(|m| (m.x, m.y) == next(g.dir)) {
             let weak = m.takes(BLADES[g.worn(MELEE).kind].harm) < 1.0 && of.is_some() || (m.kind == Kind::Hydra && m.burn == 0 && of == Some(Element::Fire));
             if weak && works(m) && g.shoot_cd == 0 { return Some(Key::Char(b'\t')); }
@@ -2566,7 +2605,7 @@ mod tests {
             v.push((format!("floor{level}"), g));
         }
         let mut g = on(&HALL, 5, 7);
-        g.missiles.push(Missile { x: 6, y: 4, d: (0, -1), dmg: 1, mine: true, harm: Harm::Magic(Element::Fire), burst: false, web: false, cd: 0, range: FAR });
+        g.missiles.push(Missile { x: 6, y: 4, d: (0, -1), dmg: 1, mine: true, harm: Harm::Magic(Element::Fire), brand: None, burst: false, web: false, cd: 0, range: FAR });
         v.push(("fireball".into(), g));
         for s in [Spell::Firebolt, Spell::IceShard, Spell::Lightning, Spell::Steam, Spell::Fireburst, Spell::Hail, Spell::ChainStorm, Spell::FireWall, Spell::Ward, Spell::FlameCloak, Spell::IceWall, Spell::Blink, Spell::FrostNova] {
             let mut g = on(&HALL, 5, 7);
@@ -2687,21 +2726,25 @@ mod tests {
             for p in Potion::ALL { g.take(Loot::Potion(p)); }
             for s in Scroll::ALL { g.take(Loot::Scroll(s)); }
             g.gear[RANGED][1] = Gear { plus: -2, cursed: true, ..g.gear[RANGED][1] };
+            g.gear[ARMOR][0].resists = [true, false, true];
+            (g.gear[MELEE][1].brand, g.gear[MELEE][3].brand, g.gear[RANGED][0].brand) = (Some(Element::Frost), Some(Element::Storm), Some(Element::Fire));
             g.open_pack();
             g.tab = n.min(5) % 5;
             if n == 4 { g.extra = 4; for s in Scroll::ALL { g.take(Loot::Scroll(s)); } g.msg.1 = 0; }
-            if n == 5 { (g.tab, g.upgrading) = (MELEE, true); }
+            if n == 5 { (g.tab, g.upgrading) = (MELEE, Some(Loot::Scroll(Scroll::Upgrade))); }
             if n == 6 { (g.tab, g.row) = (POTIONS, 4); g.pack_key(Key::Char(b' ')); }
             v.push((format!("pack{n}"), g));
         }
         // shooting: a bow, a wand, a thrown potion; and holding a mace, a spear
-        for n in 0..5 {
+        for n in 0..6 {
             let mut g = on(&HALL, 5, 7);
             put(&mut g, Kind::Skeleton, 5, 4);
             g.monsters[0].cd = 99;
             if n == 1 { g.gear[RANGED][0] = Gear::named("wand of fire"); }
             if n == 2 { (g.potions, g.throwing) = (vec![Potion::Lightning; 2], Some(Potion::Lightning)); }
-            if n > 2 { g.gear[MELEE][0] = Gear::named(if n == 3 { "mace" } else { "halberd" }); } else { g.key(Key::Char(b'\t')); }
+            if n > 2 { g.gear[MELEE][0] = Gear::named(["mace", "halberd", "long sword"][n - 3]); } else { g.key(Key::Char(b'\t')); }
+            if n == 5 { g.gear[RANGED][0].brand = Some(Element::Fire); g.shoot_cd = 0; g.missiles.clear(); g.key(Key::Char(b'\t')); }
+            if n > 2 { g.gear[MELEE][0].brand = [Some(Element::Frost), Some(Element::Storm), Some(Element::Fire)][n - 3]; g.gear[MELEE][0].coat = 1290; }
             for _ in 0..3 { g.update(&mut vec![]); }
             v.push((format!("shoot{n}"), g));
         }

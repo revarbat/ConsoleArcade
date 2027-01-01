@@ -9,7 +9,7 @@ use Element::*;
 impl Element {
     /// Name and colour.
     pub fn look(self) -> (&'static str, u8) {
-        match self { Fire => ("fire", C_ORANGE), Frost => ("frost", C_LIGHT_CYAN), Storm => ("storm", C_YELLOW), Spirit => ("spirit", C_PINK) }
+        match self { Fire => ("fire", C_ORANGE), Frost => ("freeze", C_LIGHT_CYAN), Storm => ("shock", C_YELLOW), Spirit => ("spirit", C_PINK) }
     }
 }
 

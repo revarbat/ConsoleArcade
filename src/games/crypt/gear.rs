@@ -58,6 +58,8 @@ pub static BOWS: LazyLock<Vec<Bow>> = LazyLock::new(|| {
     }).collect()
 });
 /// How often each turns up, and how strong it is; in the order of the enums.
+/// What a potion does on a weapon: harm added, and seconds.
+static COATS: LazyLock<Vec<(i32, u32)>> = LazyLock::new(|| rows("Potions").map(|(_, c)| (num(c[2]) as i32, num(c[3]))).collect());
 static POTION_ROWS: LazyLock<Vec<(i32, i32)>> = LazyLock::new(|| rows("Potions").map(|(_, c)| (num(c[0]) as i32, num(c[1]) as i32)).collect());
 static SCROLL_ROWS: LazyLock<Vec<(i32, i32)>> = LazyLock::new(|| rows("Scrolls").map(|(_, c)| (num(c[0]) as i32, num(c[1]) as i32)).collect());
 /// One row, by its chance.
@@ -79,11 +81,15 @@ const TABS: [(&str, usize); 5] = [("ARMOR", 3), ("MELEE", 4), ("RANGED", 5), ("P
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Gear { pub sort: usize, pub kind: usize, pub plus: i32, pub cursed: bool, pub known: bool,
     /// Frames of charge in a wand or staff.
-    pub charge: u32 }
+    pub charge: u32,
+    /// Which elements a suit of armor resists, thanks to scrolls: fire, frost, storm.
+    pub resists: [bool; 3],
+    /// What a potion put on a weapon: each blow or shot does some harm of this element too, for so many frames.
+    pub brand: Option<Element>, pub coat: u32 }
 
 impl Gear {
     /// A plain one, and you know it is.
-    pub fn plain(sort: usize, kind: usize) -> Gear { Gear { sort, kind, plus: 0, cursed: false, known: true, charge: u32::MAX }.topped() }
+    pub fn plain(sort: usize, kind: usize) -> Gear { Gear { sort, kind, plus: 0, cursed: false, known: true, charge: u32::MAX, resists: [false; 3], brand: None, coat: 0 }.topped() }
     /// The one with this name.
     pub fn named(name: &str) -> Gear {
         (0..3).flat_map(|s| (0..Gear::kinds(s)).map(move |k| Gear::plain(s, k))).find(|g| g.base().0 == name).expect("a name from the tables")
@@ -113,8 +119,8 @@ impl Gear {
     }
     /// "mace +1"; "mace ?" until you know.
     pub fn name(self) -> String {
-        let name = self.base().0;
-        if !self.known { format!("{name} ?") } else if self.plus == 0 { name.into() } else { format!("{name} {:+}", self.plus) }
+        let name = format!("{}{}", self.brand.map_or("", |e| ["fire ", "frost ", "shock ", ""][e as usize]), self.base().0);
+        if !self.known { format!("{name} ?") } else if self.plus == 0 { name } else { format!("{name} {:+}", self.plus) }
     }
     pub fn full_name(self) -> String { format!("{}{}", if self.known && self.cursed { "cursed " } else { "" }, self.name()) }
     pub fn col(self) -> u8 { if !self.known { C_TEXT } else if self.cursed { C_PURPLE } else if self.plus > 0 { C_LIGHT_CYAN } else { C_WHITE } }
@@ -137,22 +143,26 @@ impl Gear {
         let most = if self.sort != RANGED { 0 } else if let Shot::Spell(_, most, each) = BOWS[self.kind].shot { most * each } else { 0 };
         Gear { charge: self.charge.min(most), ..self }
     }
+    /// "+1 fire": what its brand adds.
+    fn extra(self) -> String { self.brand.map_or(String::new(), |e| format!("+{} {}", brand_dmg(e), e.look().0)) }
+    /// " fire shock": the elements it resists.
+    fn resisted(self) -> String { [Element::Fire, Element::Frost, Element::Storm].iter().filter(|&&e| self.resists[e as usize]).map(|e| format!(" {}", e.look().0)).collect() }
     /// The plus, as far as you know it.
     fn seen_plus(self) -> i32 { if self.known { self.plus } else { 0 } }
     /// What the pack says about it.
     fn about(self) -> String {
         let plus = self.seen_plus();
         match self.sort {
-            ARMOR => { let n = ((SUITS[self.kind].guard + plus) as f32 * GUARD * 100.0).round() as i32; if n < 0 { format!("blows hurt {}% more", -n) } else { format!("stops {n}% of each blow") } }
+            ARMOR => { let n = ((SUITS[self.kind].guard + plus) as f32 * GUARD * 100.0).round() as i32; if self.resists != [false; 3] { format!("stops {n}% resist{}", self.resisted()) } else if n < 0 { format!("blows hurt {}% more", -n) } else { format!("stops {n}% of each blow") } }
             MELEE => {
                 let b = &BLADES[self.kind];
                 let pace = if b.speed < 8 { "  fast" } else if b.speed > 11 { "  slow" } else { "" };
-                format!("{} {}{pace}{}", (b.dmg + plus).max(1), b.harm.name(), if b.reach > 1 { "  long reach" } else { "" })
+                format!("{} {}{}{pace}{}", (b.dmg + plus).max(1), b.harm.name(), self.extra(), if b.reach > 1 { "  reach 2" } else { "" })
             }
             _ => {
                 let b = &BOWS[self.kind];
                 match b.shot {
-                    Shot::Ammo(a, harm) => format!("{} {}  range {}  {}", (b.dmg + plus).max(1), harm.name(), b.range, a.name()),
+                    Shot::Ammo(a, harm) => format!("{} {}{}  range {}  {}", (b.dmg + plus).max(1), harm.name(), self.extra(), b.range, a.name()),
                     Shot::Spell(s, ..) => { let (left, most) = self.shots().unwrap_or((0, 0)); format!("{} {}  range {}  {left}/{most}", (b.dmg + plus).max(1), s.element().look().0, b.range) }
                 }
             }
@@ -170,15 +180,16 @@ impl Potion {
     }
     /// Health, seconds or damage.
     pub fn power(self) -> i32 { POTION_ROWS[self as usize].1 }
+    pub fn coat(self) -> (i32, u32) { COATS[self as usize] }
     pub fn info(self) -> (&'static str, String) {
-        let n = self.power();
+        let (n, w) = (self.power(), self.coat().0);
         match self {
             Potion::Healing => ("healing", format!("drink it: +{n} health")),
             Potion::Might => ("might", format!("drink it: blows hit twice as hard, {n} s")),
             Potion::Charging => ("charging", "drink it: fills your wands and staves".into()),
-            Potion::Fire => ("fire", format!("throw it: {n} fire all around")),
-            Potion::Freeze => ("freeze", "throw it: freezes all around".into()),
-            Potion::Lightning => ("lightning", format!("throw it: {n} storm all around")),
+            Potion::Fire => ("fire", format!("throw it: {n} fire   c: +{w} on a weapon")),
+            Potion::Freeze => ("freeze", format!("throw it: freezes   c: +{w} on a weapon")),
+            Potion::Lightning => ("lightning", format!("throw it: {n} shock   c: +{w} on a weapon")),
         }
     }
     /// What it does where it breaks, for one that you throw.
@@ -188,12 +199,15 @@ impl Potion {
     }
 }
 
+/// The harm that a potion on your weapon adds to each blow.
+pub fn brand_dmg(e: Element) -> i32 { match e { Element::Fire => Potion::Fire, Element::Frost => Potion::Freeze, _ => Potion::Lightning }.coat().0 }
+
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Scroll { Upgrade, Strength, Mapping, Sight, Truth, Cleansing, Bubble, Escape, Ward, FlameCloak, IceWall, Blink, FrostNova }
+pub enum Scroll { Upgrade, Strength, Mapping, Sight, Truth, Cleansing, Bubble, Escape, Ward, FlameCloak, IceWall, Blink, FrostNova, ResistFire, ResistFreeze, ResistShock }
 use Scroll::*;
 
 impl Scroll {
-    pub const ALL: [Scroll; 13] = [Upgrade, Strength, Mapping, Sight, Truth, Cleansing, Bubble, Escape, Ward, FlameCloak, IceWall, Blink, FrostNova];
+    pub const ALL: [Scroll; 16] = [Upgrade, Strength, Mapping, Sight, Truth, Cleansing, Bubble, Escape, Ward, FlameCloak, IceWall, Blink, FrostNova, ResistFire, ResistFreeze, ResistShock];
     fn random(rng: &mut Rng) -> Scroll {
         Scroll::ALL[draw_lot(rng, &SCROLL_ROWS)]
     }
@@ -216,6 +230,9 @@ impl Scroll {
             IceWall => return ("ice wall", format!("blocks the way ahead, {n} s")),
             Blink => ("blink", "leaps ahead, past any foe"),
             FrostNova => ("frost nova", "freezes all close to you"),
+            ResistFire => return ("resist fire", format!("the armor you wear takes {n}% off fire")),
+            ResistFreeze => return ("resist freeze", format!("the armor you wear takes {n}% off freeze")),
+            ResistShock => return ("resist shock", format!("the armor you wear takes {n}% off shock")),
         };
         (name, what.into())
     }
@@ -298,11 +315,19 @@ impl Crypt {
         (BLADES[g.kind].dmg + g.plus).max(1) * if self.might > 0 { 2 } else { 1 }
     }
 
+    /// The part of this element that gets through to you: less than 1 if your armor resists it.
+    pub fn let_in(&self, by: Option<Element>) -> f32 {
+        let scroll = match by { Some(Element::Fire) => ResistFire, Some(Element::Frost) => ResistFreeze, Some(Element::Storm) => ResistShock, _ => return 1.0 };
+        if self.worn(ARMOR).resists[by.map_or(0, |e| e as usize)] { 1.0 - scroll.power() as f32 / 100.0 } else { 1.0 }
+    }
+
     /// What is left of a blow after your armor. Parts of a point are left to luck.
-    pub fn armored(&mut self, dmg: i32) -> i32 {
+    pub fn armored(&mut self, dmg: i32, by: Option<Element>) -> i32 {
         let guard = SUITS[self.worn(ARMOR).kind].guard + self.worn(ARMOR).plus;
-        if guard == 0 { return dmg; }
-        ((dmg as f32 * (1.0 - GUARD * guard as f32) + self.rng.f()) as i32).max(dmg.min(1))
+        let k = self.let_in(by);
+        if guard == 0 && k == 1.0 { return dmg; }
+        // at least 1 gets through, unless it is an element you resist
+        ((dmg as f32 * (1.0 - GUARD * guard as f32) * k + self.rng.f()) as i32).max(if k < 1.0 { 0 } else { dmg.min(1) })
     }
 
     /// Tab: throws the potion in your hand, or else shoots what you hold.
@@ -314,7 +339,7 @@ impl Crypt {
             if let Some(k) = self.potions.iter().position(|&q| q == p) { self.potions.remove(k); }
             if !self.potions.contains(&p) { self.throwing = None; }
             let Some((e, dmg)) = p.thrown() else { return };
-            self.missiles.push(Missile { x, y, d, dmg, mine: true, harm: Harm::Magic(e), burst: true, web: false, cd: 0, range: THROW_RANGE });
+            self.missiles.push(Missile { x, y, d, dmg, mine: true, harm: Harm::Magic(e), brand: None, burst: true, web: false, cd: 0, range: THROW_RANGE });
             (self.shoot_cd, self.aim) = (15, 6);
             self.sfx.push(Sfx::Thrust);
             return;
@@ -325,7 +350,7 @@ impl Crypt {
             Shot::Ammo(a, harm) => {
                 if self.ammo[a as usize] == 0 { self.say(&format!("no {} left", a.name())); self.shoot_cd = 10; return; }
                 self.ammo[a as usize] -= 1;
-                self.missiles.push(Missile { x, y, d, dmg: (b.dmg + g.plus).max(1), mine: true, harm, burst: false, web: false, cd: 0, range: b.range });
+                self.missiles.push(Missile { x, y, d, dmg: (b.dmg + g.plus).max(1), mine: true, harm, brand: g.brand, burst: false, web: false, cd: 0, range: b.range });
                 self.sfx.push(Sfx::Laser);
             }
             Shot::Spell(s, _, each) => {
@@ -352,10 +377,12 @@ impl Crypt {
     /// A key in the pack.
     pub fn pack_key(&mut self, k: Key) {
         match k {
-            Key::Char(b'r' | b'R') => if self.upgrading { self.upgrading = false; } else { self.show_pack = false; },
+            Key::Char(b'r' | b'R') => if self.upgrading.is_some() { self.upgrading = None; } else { self.show_pack = false; },
             Key::Left | Key::Right => {
-                let n = if self.upgrading { 3 } else { 5 };
-                (self.tab, self.row) = ((self.tab + if k == Key::Right { 1 } else { n - 1 }) % n, 0);
+                // an upgrade works on gear only, and a potion not on armor
+                let tabs: &[usize] = match self.upgrading { None => &[ARMOR, MELEE, RANGED, POTIONS, SCROLLS], Some(Loot::Scroll(_)) => &[ARMOR, MELEE, RANGED], _ => &[MELEE, RANGED] };
+                let (n, at) = (tabs.len(), tabs.iter().position(|&t| t == self.tab).unwrap_or(0));
+                (self.tab, self.row) = (tabs[(at + if k == Key::Right { 1 } else { n - 1 }) % n], 0);
             }
             Key::Up => self.row = self.row.saturating_sub(1),
             Key::Down => self.row = (self.row + 1).min(self.used(self.tab).saturating_sub(1)),
@@ -364,25 +391,33 @@ impl Crypt {
                     POTIONS => self.drink(self.row),
                     SCROLLS => {
                         let s = self.scrolls[self.row];
-                        if s == Upgrade { (self.upgrading, self.tab, self.row) = (true, MELEE, 0); }
+                        if s == Upgrade { (self.upgrading, self.tab, self.row) = (Some(Loot::Scroll(s)), MELEE, 0); }
                         else if self.read(s) { self.spend(s); }
                     }
-                    _ if self.upgrading => self.upgrade(),
-                    _ => self.equip(self.tab, self.row),
+                    _ => match self.upgrading {
+                        None => self.equip(self.tab, self.row),
+                        Some(Loot::Potion(p)) => self.coat(p),
+                        _ => self.upgrade(),
+                    },
                 }
                 self.row = self.row.min(self.used(self.tab).saturating_sub(1));
             }
-            Key::Char(b'x' | b'X') if !self.upgrading && self.row < self.used(self.tab) => self.drop_it(),
+            Key::Char(b'c' | b'C') if self.upgrading.is_none() && self.tab == POTIONS && self.row < self.potions.len() => {
+                let p = self.potions[self.row];
+                if p.thrown().is_none() { self.say(&format!("a potion of {} is no use on a weapon", p.info().0)); return; }
+                (self.upgrading, self.tab, self.row) = (Some(Loot::Potion(p)), MELEE, 0);
+            }
+            Key::Char(b'x' | b'X') if self.upgrading.is_none() && self.row < self.used(self.tab) => self.drop_it(),
             _ => {}
         }
     }
 
-    pub fn open_pack(&mut self) { (self.show_pack, self.upgrading, self.row, self.msg.1) = (true, false, 0, 0); }
+    pub fn open_pack(&mut self) { (self.show_pack, self.upgrading, self.row, self.msg.1) = (true, None, 0, 0); }
 
     /// Takes the scroll you just read out of the pack, and shuts it.
     fn spend(&mut self, s: Scroll) {
         if let Some(k) = self.scrolls.iter().position(|&q| q == s) { self.scrolls.remove(k); }
-        (self.show_pack, self.upgrading, self.blessed) = (false, false, 40);
+        (self.show_pack, self.upgrading, self.blessed) = (false, None, 40);
     }
 
     /// Puts on or takes in hand gear k of its sort. It changes places with the first, which is the one you wear.
@@ -437,6 +472,31 @@ impl Crypt {
         self.spend(Upgrade);
     }
 
+    /// Pours the potion over the weapon you picked. It takes the place of what was on it.
+    fn coat(&mut self, p: Potion) {
+        let g = &mut self.gear[self.tab][self.row];
+        let old = g.base().0;
+        if g.shots().is_some() { self.say(&format!("the {old} has magic of its own")); return; }
+        let Some((e, _)) = p.thrown() else { return };
+        (g.brand, g.coat) = (Some(e), p.coat().1 * 30);
+        let what = ["burns", "turns icy", "crackles"][e as usize];
+        self.say(&format!("your {old} {what} for {} s", p.coat().1));
+        self.sfx.push(Sfx::Rescue);
+        if let Some(k) = self.potions.iter().position(|&q| q == p) { self.potions.remove(k); }
+        if self.throwing.is_some_and(|q| !self.potions.contains(&q)) { self.throwing = None; }
+        (self.show_pack, self.upgrading, self.blessed) = (false, None, 40);
+    }
+
+    /// The potions on your weapons wear off.
+    pub fn wear_off(&mut self) {
+        let mut plain = None;
+        for g in self.gear[MELEE..=RANGED].iter_mut().flatten().filter(|g| g.coat > 0) {
+            g.coat -= 1;
+            if g.coat == 0 { g.brand = None; plain = Some(g.base().0); }
+        }
+        if let Some(name) = plain { self.say(&format!("your {name} is plain again")); }
+    }
+
     /// Lays what you picked on the floor at your feet.
     fn drop_it(&mut self) {
         let (tab, k) = (self.tab, self.row);
@@ -481,6 +541,14 @@ impl Crypt {
                 text += "the curse is broken";
             }
             Bubble => { self.bubble = s.power() as u32 * 30; text += "a bubble closes round you"; }
+            ResistFire | ResistFreeze | ResistShock => {
+                let e = s as usize - ResistFire as usize;
+                let what = ["fire", "freeze", "shock"][e];
+                let suit = &mut self.gear[ARMOR][0];
+                if suit.resists[e] { self.say(&format!("your armor resists {what}: keep it")); return false; }
+                suit.resists[e] = true;
+                text = format!("your {} resists {what} now", suit.base().0);
+            }
             Ward | FlameCloak | IceWall | Blink | FrostNova => {
                 let spell = match s { Ward => Spell::Ward, FlameCloak => Spell::FlameCloak, IceWall => Spell::IceWall, Blink => Spell::Blink, _ => Spell::FrostNova };
                 return self.magic(spell, s.power() * if s == IceWall { 30 } else { 1 });
@@ -529,15 +597,15 @@ impl Crypt {
             if k == self.row { scr.put(x, y, ">", C_YELLOW); }
             if mark { scr.put(x + 1, y, "*", C_GREEN); }
             scr.put(x + 3, y, &name, col);
-            scr.put(x + if self.tab < POTIONS { 24 } else { 16 }, y, &what, if k == self.row { C_TEXT } else { C_DIM });
+            scr.put(x + if self.tab < POTIONS { 24 } else { 17 }, y, &what, if k == self.row { C_TEXT } else { C_DIM });
         }
         let [a, b, c] = Ammo::ALL.map(|a| format!("{} {}", a.name(), self.ammo[a as usize]));
         scr.put_center(h - 3, &format!("{a}   {b}   {c}   disarm traps {}%", self.knack()), C_TEXT);
         if self.msg.1 > 0 { scr.put_center(h - 2, &self.msg.0, C_YELLOW); }
-        let foot = if self.upgrading { "UPGRADE WHAT?  arrows pick   space +1   r back" } else {
-            ["arrows pick   space wears it   x drops it   r back", "arrows pick   space holds it   x drops it   r back", "arrows pick   space holds it   x drops it   r back", "arrows pick   space drinks or throws   x drops it   r back", "arrows pick   space reads it   x drops it   r back"][self.tab]
+        let foot = if let Some(s) = self.upgrading { if s == Loot::Scroll(Upgrade) { "UPGRADE WHAT?  arrows pick   space +1   r back" } else { "ON WHICH WEAPON?  arrows pick   space pours it   r back" } } else {
+            ["arrows pick   space wears it   x drops it   r back", "arrows pick   space holds it   x drops it   r back", "arrows pick   space holds it   x drops it   r back", "space drinks or throws   c on a weapon   x drops   r back", "arrows pick   space reads it   x drops it   r back"][self.tab]
         };
-        scr.put_center(h - 1, foot, if self.upgrading { C_YELLOW } else { C_CYAN });
+        scr.put_center(h - 1, foot, if self.upgrading.is_some() { C_YELLOW } else { C_CYAN });
     }
 }
 
@@ -733,7 +801,7 @@ mod tests {
         g.key(Key::Char(b'\t'));
         assert!(g.missiles.is_empty() && g.msg.0.contains("no arrows"));
         // about half of them can be used again
-        let back = (0..200).filter(|_| { g.items.clear(); g.land(&Missile { x: 1, y: 4, d: (0, -1), dmg: 3, mine: true, harm: Harm::Pierce, burst: false, web: false, cd: 0, range: 1 }, (1, 4)); g.items.len() == 1 }).count();
+        let back = (0..200).filter(|_| { g.items.clear(); g.land(&Missile { x: 1, y: 4, d: (0, -1), dmg: 3, mine: true, harm: Harm::Pierce, brand: None, burst: false, web: false, cd: 0, range: 1 }, (1, 4)); g.items.len() == 1 }).count();
         assert!((70..130).contains(&back), "{back}");
     }
 
@@ -790,13 +858,13 @@ mod tests {
     #[test]
     fn armor_stops_part_of_a_blow() {
         let mut g = on(&HALL, 5, 7);
-        assert_eq!(g.armored(4), 4, "the tests wear rags");
+        assert_eq!(g.armored(4, None), 4, "the tests wear rags");
         g.gear[ARMOR][0] = Gear { plus: 3, ..Gear::named("plate armor") };
-        let n = (0..400).map(|_| g.armored(4)).sum::<i32>();
+        let n = (0..400).map(|_| g.armored(4, None)).sum::<i32>();
         assert!((790..870).contains(&n), "8 points stop 48%: {n} of 1600");
-        assert_eq!((g.armored(1), g.armored(0)), (1, 0), "never all of it");
+        assert_eq!((g.armored(1, None), g.armored(0, None)), (1, 0), "never all of it");
         g.gear[ARMOR][0] = cursed("leather armor", -2);
-        assert!((0..400).map(|_| g.armored(4)).sum::<i32>() > 1650, "a curse lets more in");
+        assert!((0..400).map(|_| g.armored(4, None)).sum::<i32>() > 1650, "a curse lets more in");
     }
 
     #[test]
@@ -806,7 +874,7 @@ mod tests {
             let old = g.worn(tab).plus;
             g.scrolls = vec![Upgrade];
             pick(&mut g, SCROLLS, 0);
-            assert!(g.upgrading && g.scrolls.len() == 1);
+            assert!(g.upgrading.is_some() && g.scrolls.len() == 1);
             for _ in 0..lefts { g.key(Key::Left); }
             g.key(Key::Char(b' '));
             assert!(g.worn(tab).plus == old + 1 && g.scrolls.is_empty() && !g.show_pack, "{tab}");
@@ -817,7 +885,7 @@ mod tests {
         g.key(Key::Char(b' '));
         assert!(g.scrolls.len() == 1 && g.msg.0.contains("can't get better"));
         g.key(Key::Char(b'r'));
-        assert!(!g.upgrading && g.show_pack, "r goes back to the pack");
+        assert!(g.upgrading.is_none() && g.show_pack, "r goes back to the pack");
         assert!(!g.read(Upgrade), "not without a pick");
     }
 
@@ -887,12 +955,103 @@ mod tests {
     }
 
     #[test]
+    fn a_potion_puts_an_element_on_the_weapon_you_pick_for_a_while() {
+        for (p, e, name) in [(Potion::Fire, Element::Fire, "fire"), (Potion::Freeze, Element::Frost, "frost"), (Potion::Lightning, Element::Storm, "shock")] {
+            let mut g = on(&["###", "#.#", "#.#", "#.#", "#.#", "###"], 1, 4);
+            g.ammo[0] = 9;
+            g.gear[RANGED].push(Gear::named("wand of fire"));
+            for (tab, old) in [(MELEE, "short sword"), (RANGED, "short bow")] {
+                g.potions = vec![p];
+                pick(&mut g, POTIONS, 0); // ready to throw: that stops when it is poured out
+                assert!(g.throwing == Some(p) && g.show_pack);
+                g.key(Key::Char(b'c'));
+                assert!(g.upgrading.is_some());
+                if tab == RANGED { g.key(Key::Right); }
+                g.key(Key::Char(b' '));
+                assert_eq!((g.worn(tab).name(), g.potions.len(), g.throwing), (format!("{name} {old}"), 0, None));
+                assert!(g.worn(tab).about().contains(&format!("+{} {}", brand_dmg(e), e.look().0)), "{}", g.worn(tab).about());
+            }
+            // both do the harm of steel and of the element
+            let harm = |g: &Crypt, by: Harm, dmg: i32| (dmg as f32 * g.monsters[0].takes(by)).ceil() as i32;
+            for (key, y, dmg, by) in [(b' ', 3, BLADES[0].dmg, BLADES[0].harm), (b'\t', 2, BOWS[0].dmg, Harm::Pierce)] {
+                g.pops.clear();
+                g.monsters.clear();
+                put(&mut g, Kind::Minotaur, 1, y);
+                (g.monsters[0].hp, g.monsters[0].cd) = (99, 999);
+                let n = harm(&g, by, dmg) + harm(&g, Harm::Magic(e), brand_dmg(e));
+                g.key(Key::Char(key));
+                for _ in 0..10 { if g.monsters[0].hp < 99 { break; } g.update(&mut vec![]); }
+                assert_eq!(g.monsters[0].hp, 99 - n, "{name}");
+                let m = &g.monsters[0];
+                assert_eq!((m.burn > 0, m.frozen > 0), (e == Element::Fire, e == Element::Frost));
+                assert!(g.pops.len() == 1 && g.pops[0].text.contains(" + "), "one pop for both");
+            }
+            // another one takes its place, but not on a wand
+            let other = if p == Potion::Fire { Potion::Freeze } else { Potion::Fire };
+            g.potions = vec![other, other];
+            for lefts in [0, 1] {
+                while !g.show_pack || g.tab != POTIONS { g.key(if g.show_pack { Key::Right } else { Key::Char(b'r') }); }
+                g.key(Key::Char(b'c'));
+                for _ in 0..lefts { g.key(Key::Left); g.key(Key::Down); }
+                g.key(Key::Char(b' '));
+            }
+            assert!(g.tab == RANGED && g.potions.len() == 1 && g.msg.0.contains("magic of its own"), "armor is not for this, and a wand has its own");
+            assert_eq!(g.worn(MELEE).brand, other.thrown().map(|t| t.0));
+            shut(&mut g);
+            shut(&mut g);
+            // and it wears off
+            g.monsters.clear();
+            for _ in 0..other.coat().1 * 30 { assert!(g.worn(MELEE).brand.is_some()); g.update(&mut vec![]); }
+            assert!(g.worn(MELEE).brand.is_none() && g.worn(RANGED).brand.is_none() && g.msg.0.contains("plain again"));
+            g.potions = vec![Potion::Healing];
+            g.key(Key::Char(b'r'));
+            while g.tab != POTIONS { g.key(Key::Right); }
+            g.key(Key::Char(b'c'));
+            assert!(g.upgrading.is_none() && g.msg.0.contains("no use on a weapon"));
+        }
+    }
+
+    #[test]
+    fn a_fire_sword_seals_a_hydras_stump_and_burns_a_slime_whole() {
+        let mut g = on(&HALL, 5, 7);
+        g.gear[MELEE][0].brand = Some(Element::Fire);
+        put(&mut g, Kind::Hydra, 5, 6);
+        g.monsters[0].hp = 1;
+        g.key(Key::Char(b' '));
+        assert_eq!((g.monsters[0].heads, g.monsters[0].stumps), (2, 0));
+        g.monsters.clear();
+        put(&mut g, Kind::Slime, 5, 6);
+        g.monsters[0].hp = 3;
+        g.swing = 0;
+        g.key(Key::Char(b' '));
+        assert!(g.monsters.is_empty(), "no halves");
+    }
+
+    #[test]
+    fn a_scroll_makes_your_armor_resist_an_element() {
+        for (s, e, other) in [(ResistFire, Element::Fire, Element::Frost), (ResistFreeze, Element::Frost, Element::Storm), (ResistShock, Element::Storm, Element::Fire)] {
+            let mut g = on(&HALL, 5, 7);
+            read(&mut g, s);
+            assert!(g.scrolls.is_empty() && g.worn(ARMOR).about().ends_with(&format!("resist {}", e.look().0)), "{}", g.worn(ARMOR).about());
+            let k = 1.0 - s.power() as f32 / 100.0;
+            let n = (0..1000).map(|_| g.armored(4, Some(e))).sum::<i32>() as f32;
+            assert!((n - 4000.0 * k).abs() < 200.0, "{s:?}: {n} of 4000");
+            assert_eq!([Some(other), Some(Element::Spirit), None].map(|by| g.armored(4, by)), [4; 3], "only that one");
+            read(&mut g, s);
+            assert!(g.scrolls.len() == 1 && g.msg.0.contains("keep it"));
+            // it is in the armor, not in you
+            g.gear[ARMOR][0] = Gear::named("ring mail");
+            assert_eq!(g.let_in(Some(e)), 1.0);
+        }
+    }
+
+    #[test]
     fn nothing_hurts_you_in_the_bubble_until_it_bursts() {
         let mut g = on(&HALL, 5, 7);
         read(&mut g, Bubble);
-        assert!(!g.hit_player(9, (5, 6)) && g.hp == MAX_HP);
+        assert!(!g.hit_player(9, (5, 6), None) && g.hp == MAX_HP);
         for _ in 0..Bubble.power() * 30 { g.update(&mut vec![]); }
-        assert!(g.hit_player(9, (5, 6)) && g.hp == MAX_HP - 9);
+        assert!(g.hit_player(9, (5, 6), None) && g.hp == MAX_HP - 9);
     }
 
     #[test]
@@ -935,8 +1094,10 @@ mod tests {
         for p in Potion::ALL { assert!(p.info().1.len() <= 40, "{p:?}"); }
         let mut g = on(&HALL, 5, 7);
         g.extra = MOST_EXTRA;
-        (g.scrolls, g.potions, g.show_pack) = (vec![IceWall; 12], vec![Potion::Might; 12], true);
+        (g.scrolls, g.potions, g.show_pack) = (vec![ResistFreeze; 12], vec![Potion::Might; 12], true);
         for sort in 0..3 { for k in 0..Gear::kinds(sort) { assert!(Gear::plain(sort, k).about().len() <= 34 && Gear { plus: -2, cursed: true, ..Gear::plain(sort, k) }.name().len() <= 20); } }
+        for (sort, n) in [(MELEE, BLADES.len()), (RANGED, 4)] { for k in 0..n { let q = Gear { plus: -2, cursed: true, brand: Some(Element::Frost), ..Gear::plain(sort, k) }; assert!(q.name().len() <= 20 && q.about().len() <= 35, "{}: {}", q.name(), q.about()); } }
+        assert!(Gear { resists: [true; 3], ..Gear::named("plate armor") }.about().len() <= 34);
         for tab in 0..5 {
             g.tab = tab;
             let mut scr = Screen::new(60, 20);

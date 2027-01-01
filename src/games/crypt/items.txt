@@ -21,13 +21,13 @@ staff of flames   4      3      fire   16     3      3      12
 staff of fire     5      7      fire   18     7      3      14
 staff of hail     5      5      freeze 18     3      3      14
 staff of storms   6      6      shock  18     5      3      16
-# Potions         chance power
-healing           2      8
-might             2      20
-charging          1      -
-fire              2      7
-freeze            2      3
-lightning         2      7
+# Potions         chance power  weapon time
+healing           2      8      -      -
+might             2      20     -      -
+charging          1      -      -      -
+fire              2      7      1      60
+freeze            2      3      1      60
+lightning         2      7      2      60
 # Scrolls         chance power
 upgrade           4      -
 strength          1      -
@@ -42,3 +42,6 @@ flame cloak       2      4
 ice wall          1      10
 blink             2      4
 frost nova        2      3
+resist fire       1      50
+resist freeze     1      50
+resist shock      1      50
