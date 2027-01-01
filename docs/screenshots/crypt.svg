@@ -194,91 +194,89 @@
 <text x="422" y="292.4" fill="#d70000" textLength="9" lengthAdjust="spacingAndGlyphs">|</text>
 <rect x="431" y="278" width="297" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <rect x="8" y="296" width="180" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<rect x="188" y="296" width="18" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="206" y="310.4" fill="#5fffff" textLength="45" lengthAdjust="spacingAndGlyphs">.-"-.</text>
-<rect x="251" y="296" width="27" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="188" y="296" width="90" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <rect x="278" y="296" width="36" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <text x="314" y="310.4" fill="#d70000" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
 <text x="323" y="310.4" fill="#ffffff" textLength="18" lengthAdjust="spacingAndGlyphs">VV</text>
-<text x="341" y="310.4" fill="#d70000" textLength="18" lengthAdjust="spacingAndGlyphs">\_</text>
-<text x="359" y="310.4" fill="#ffaf00" textLength="27" lengthAdjust="spacingAndGlyphs">===</text>
-<text x="386" y="310.4" fill="#d70000" textLength="18" lengthAdjust="spacingAndGlyphs">_/</text>
+<text x="341" y="310.4" fill="#d70000" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
+<text x="350" y="310.4" fill="#5fffff" textLength="45" lengthAdjust="spacingAndGlyphs">.-"-.</text>
+<text x="395" y="310.4" fill="#d70000" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
 <text x="404" y="310.4" fill="#ffffff" textLength="18" lengthAdjust="spacingAndGlyphs">VV</text>
 <text x="422" y="310.4" fill="#d70000" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
 <rect x="431" y="296" width="117" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <rect x="548" y="296" width="180" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <rect x="8" y="314" width="153" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<rect x="161" y="314" width="36" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="197" y="328.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
-<rect x="206" y="314" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
-<text x="224" y="328.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">.</text>
-<rect x="233" y="314" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
-<text x="251" y="328.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
-<rect x="260" y="314" width="72" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="332" y="328.4" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
-<rect x="341" y="314" width="27" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<rect x="368" y="314" width="207" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="161" y="314" width="99" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="260" y="314" width="81" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="341" y="328.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
+<rect x="350" y="314" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
+<text x="368" y="328.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">.</text>
+<rect x="377" y="314" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
+<text x="395" y="328.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
+<rect x="404" y="314" width="72" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="476" y="328.4" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
+<rect x="485" y="314" width="90" height="18" fill="#875f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <rect x="575" y="314" width="153" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<rect x="8" y="332" width="189" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="197" y="346.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
-<rect x="206" y="332" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
-<text x="224" y="346.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
-<rect x="233" y="332" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
-<text x="251" y="346.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
-<rect x="260" y="332" width="63" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="323" y="346.4" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
-<rect x="332" y="332" width="396" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<rect x="8" y="350" width="180" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="188" y="364.4" fill="#5fffff" textLength="81" lengthAdjust="spacingAndGlyphs">.-`---'-.</text>
-<rect x="269" y="350" width="45" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="314" y="364.4" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
-<rect x="323" y="350" width="405" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="8" y="332" width="333" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="341" y="346.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
+<rect x="350" y="332" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
+<text x="368" y="346.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
+<rect x="377" y="332" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
+<text x="395" y="346.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
+<rect x="404" y="332" width="63" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="467" y="346.4" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
+<rect x="476" y="332" width="252" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="8" y="350" width="324" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="332" y="364.4" fill="#5fffff" textLength="81" lengthAdjust="spacingAndGlyphs">.-`---'-.</text>
+<rect x="413" y="350" width="45" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="458" y="364.4" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
+<rect x="467" y="350" width="261" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <text x="8" y="382.4" fill="#5fafd7" textLength="18" lengthAdjust="spacingAndGlyphs">~~</text>
 <rect x="26" y="368" width="99" height="18" fill="#005f87" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <text x="125" y="382.4" fill="#5fafd7" textLength="27" lengthAdjust="spacingAndGlyphs">~~~</text>
-<rect x="152" y="368" width="27" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="179" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
-<rect x="188" y="368" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
-<text x="206" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
-<text x="215" y="382.4" fill="#ffd700" textLength="9" lengthAdjust="spacingAndGlyphs">=</text>
-<text x="224" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">o</text>
-<text x="233" y="382.4" fill="#ffd700" textLength="9" lengthAdjust="spacingAndGlyphs">=</text>
-<text x="242" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
-<rect x="251" y="368" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
-<text x="269" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
-<rect x="278" y="368" width="27" height="18" fill="#af8787" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="305" y="382.4" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
-<rect x="314" y="368" width="54" height="18" fill="#af8787" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<rect x="368" y="368" width="360" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="152" y="368" width="72" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="224" y="368" width="99" height="18" fill="#af8787" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="323" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
+<rect x="332" y="368" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
+<text x="350" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
+<text x="359" y="382.4" fill="#ffd700" textLength="9" lengthAdjust="spacingAndGlyphs">=</text>
+<text x="368" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">o</text>
+<text x="377" y="382.4" fill="#ffd700" textLength="9" lengthAdjust="spacingAndGlyphs">=</text>
+<text x="386" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
+<rect x="395" y="368" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
+<text x="413" y="382.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">\</text>
+<rect x="422" y="368" width="27" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="449" y="382.4" fill="#ffffff" textLength="9" lengthAdjust="spacingAndGlyphs">/</text>
+<rect x="458" y="368" width="270" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <rect x="8" y="386" width="144" height="18" fill="#005f87" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <text x="152" y="400.4" fill="#5fafd7" textLength="9" lengthAdjust="spacingAndGlyphs">~</text>
-<rect x="161" y="386" width="9" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="170" y="400.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">|</text>
-<rect x="179" y="386" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
-<text x="197" y="400.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
-<rect x="206" y="386" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="224" y="400.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
-<rect x="233" y="386" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="251" y="400.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
-<rect x="260" y="386" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="278" y="400.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">|</text>
-<text x="287" y="400.4" fill="#ffd700" textLength="18" lengthAdjust="spacingAndGlyphs">\X</text>
-<rect x="305" y="386" width="63" height="18" fill="#af8787" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<rect x="368" y="386" width="360" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="161" y="386" width="45" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="206" y="386" width="108" height="18" fill="#af8787" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="314" y="400.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">|</text>
+<rect x="323" y="386" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
+<text x="341" y="400.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
+<rect x="350" y="386" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="368" y="400.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
+<rect x="377" y="386" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="395" y="400.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
+<rect x="404" y="386" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="422" y="400.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="431" y="400.4" fill="#ffd700" textLength="18" lengthAdjust="spacingAndGlyphs">\X</text>
+<rect x="449" y="386" width="279" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <rect x="8" y="404" width="126" height="18" fill="#005f87" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <text x="134" y="418.4" fill="#5fafd7" textLength="27" lengthAdjust="spacingAndGlyphs">~~~</text>
-<rect x="161" y="404" width="9" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="170" y="418.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">|</text>
-<rect x="179" y="404" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
-<text x="197" y="418.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
-<rect x="206" y="404" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="224" y="418.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
-<rect x="233" y="404" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="251" y="418.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
-<rect x="260" y="404" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<text x="278" y="418.4" fill="#ffd700" textLength="9" lengthAdjust="spacingAndGlyphs">o</text>
-<rect x="287" y="404" width="81" height="18" fill="#af8787" fill-opacity="0.25" shape-rendering="crispEdges"/>
-<rect x="368" y="404" width="360" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="161" y="404" width="36" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<rect x="197" y="404" width="117" height="18" fill="#af8787" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="314" y="418.4" fill="#5fffff" textLength="9" lengthAdjust="spacingAndGlyphs">|</text>
+<rect x="323" y="404" width="18" height="18" fill="#0087af" fill-opacity="0.5" shape-rendering="crispEdges"/>
+<text x="341" y="418.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
+<rect x="350" y="404" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="368" y="418.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
+<rect x="377" y="404" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="395" y="418.4" fill="#005f87" textLength="9" lengthAdjust="spacingAndGlyphs">:</text>
+<rect x="404" y="404" width="18" height="18" fill="#0087af" fill-opacity="0.25" shape-rendering="crispEdges"/>
+<text x="422" y="418.4" fill="#ffd700" textLength="9" lengthAdjust="spacingAndGlyphs">o</text>
+<rect x="431" y="404" width="297" height="18" fill="#af5f5f" fill-opacity="0.25" shape-rendering="crispEdges"/>
 <text x="17" y="436.4" fill="#ff8700" textLength="18" lengthAdjust="spacingAndGlyphs">1^</text>
 <text x="53" y="436.4" fill="#5fffff" textLength="18" lengthAdjust="spacingAndGlyphs">2*</text>
 <text x="89" y="436.4" fill="#6c6c6c" textLength="18" lengthAdjust="spacingAndGlyphs">3.</text>

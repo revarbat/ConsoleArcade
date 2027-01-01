@@ -1587,9 +1587,9 @@ impl Game for Crypt {
                 if far > open * 0.8 { scr.put(x, y, " ", 0); }
             } }
         }
-        // you: low and left of centre, clear of what is in front of you
+        // you: low and in the middle
         let art = hero_art(scr.h);
-        let (x0, top) = (w * 3 / 10 - art[0].len() as i32 / 2, h - 1 - art.len() as i32);
+        let (x0, top) = (w / 2 - art[0].len() as i32 / 2, h - 1 - art.len() as i32);
         self.draw_aura(scr, x0, top, art[0].len() as i32, false);
         for (i, line) in art.iter().enumerate() {
             for (k, cell) in line.iter().enumerate() {
@@ -2174,6 +2174,24 @@ mod tests {
         for _ in 0..4 { g.update(&mut vec![]); }
         assert_eq!(g.hp, 18);
         assert!(g.missiles.is_empty());
+    }
+
+    #[test]
+    fn you_do_not_hide_the_trap_in_front_of_you() {
+        for (w, h) in [(60, 20), (80, 24), (120, 40), (200, 60)] {
+            for dir in [Dir::N, Dir::E, Dir::S, Dir::W] {
+                let shot = |trap: bool| {
+                    let mut g = on(&HALL, 5, 5);
+                    g.dir = dir;
+                    let (x, y) = dir.step();
+                    if trap { g.map.traps.push(((5 + x, 5 + y), Trap::Spikes)); }
+                    let mut scr = Screen::new(w, h);
+                    g.draw(&mut scr, 0);
+                    scr.text()
+                };
+                assert_ne!(shot(true), shot(false), "{w}x{h}: the chipped corners show");
+            }
+        }
     }
 
     #[test]
