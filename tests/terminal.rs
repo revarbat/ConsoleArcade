@@ -57,6 +57,15 @@ fn menu_to_game_and_back() {
 }
 
 #[test]
+fn the_most_played_game_is_on_top() {
+    let out = terminal("plays", (80, 24), &[], "$ARCADE", &["s", "s", " ", " ", "q", "y", "q", "q"]);
+    let menus: Vec<&str> = out.split("\x1b[H").filter(|f| f.contains("SENTINEL") && f.contains("BURROW")).collect();
+    let above = |f: &str| f.find("BURROW") < f.find("SENTINEL");
+    let last = menus[menus.len() - 1];
+    assert!(!above(menus[0]) && above(last) && last.contains("> BURROW"), "{last}");
+}
+
+#[test]
 fn ctrl_c_quits_from_anywhere() {
     for keys in [&["\x03"][..], &[" ", "\x03"], &[" ", " ", "\x03"]] {
         assert!(terminal("ctrl_c", (80, 24), &[], "$ARCADE", keys).trim_end().ends_with("exit 0"), "{keys:?}");

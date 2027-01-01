@@ -1,12 +1,13 @@
 //! High score tables: the top 10 of each game, as "SCORE NAME" lines in ~/.console_arcade/<game>.scores
+//! And how often each game was played, as one number in <game>.plays.
 use std::path::PathBuf;
 
 pub type Table = Vec<(u32, String)>;
 pub const LEN: usize = 10;
 
-fn path(id: &str) -> Option<PathBuf> {
+fn path(id: &str, what: &str) -> Option<PathBuf> {
     let home = if cfg!(test) { Some(std::env::temp_dir().into()) } else { std::env::var_os("HOME") }; // tests keep off your scores
-    home.map(|h| PathBuf::from(h).join(".console_arcade").join(format!("{}.scores", id)))
+    home.map(|h| PathBuf::from(h).join(".console_arcade").join(format!("{id}.{what}")))
 }
 
 pub fn parse(s: &str) -> Table {
@@ -20,13 +21,23 @@ pub fn parse(s: &str) -> Table {
 }
 
 pub fn load(id: &str) -> Table {
-    path(id).and_then(|p| std::fs::read_to_string(p).ok()).map(|s| parse(&s)).unwrap_or_default()
+    path(id, "scores").and_then(|p| std::fs::read_to_string(p).ok()).map(|s| parse(&s)).unwrap_or_default()
 }
 
 pub fn save(id: &str, t: &Table) {
-    let Some(path) = path(id) else { return };
+    write(id, "scores", t.iter().map(|(s, n)| format!("{} {}\n", s, n)).collect());
+}
+
+/// How often this game was started. Before the first count, each high score stands for one play.
+pub fn plays(id: &str) -> u32 {
+    path(id, "plays").and_then(|p| std::fs::read_to_string(p).ok()?.trim().parse().ok()).unwrap_or_else(|| load(id).len() as u32)
+}
+
+pub fn count_play(id: &str) { write(id, "plays", format!("{}\n", plays(id).saturating_add(1))); }
+
+fn write(id: &str, what: &str, text: String) {
+    let Some(path) = path(id, what) else { return };
     if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
-    let text: String = t.iter().map(|(s, n)| format!("{} {}\n", s, n)).collect();
     // write a temp file, then rename: a crash mid-write can never wipe the old table
     let tmp = path.with_extension("tmp");
     if std::fs::write(&tmp, text).is_ok() { let _ = std::fs::rename(&tmp, &path); }
@@ -58,5 +69,17 @@ mod tests {
         assert_eq!(t.len(), 10);
         assert!(!qualifies(&t, 1010) && qualifies(&t, 1011) && !qualifies(&vec![], 0));
         assert_eq!(best(&t), 1019);
+    }
+
+    #[test]
+    fn plays_are_counted_on_from_the_high_scores() {
+        let id = format!("plays-test-{}", std::process::id());
+        assert_eq!(plays(&id), 0);
+        save(&id, &parse("500 AAA\n900 BBB\n"));
+        assert_eq!(plays(&id), 2);
+        count_play(&id);
+        count_play(&id);
+        assert_eq!((plays(&id), load(&id).len()), (4, 2));
+        for what in ["plays", "scores"] { std::fs::remove_file(path(&id, what).unwrap()).unwrap(); }
     }
 }

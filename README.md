@@ -32,7 +32,7 @@ The games run on macOS and Linux. They do not run on Windows, because they use `
 
 ## Play
 
-Choose a game with ↑ ↓ (or `w` `s`) and press Space or Enter. Each game has its own title screen and its own high score table.
+Choose a game with ↑ ↓ (or `w` `s`) and press Space or Enter. The games you play most are at the top. Each game has its own title screen and its own high score table.
 
 These keys work in every game:
 
@@ -80,7 +80,7 @@ Terminals do not send a key-release signal. So a held key repeats after a short 
 
 ### High scores
 
-Each game keeps its top 10 scores in `~/.console_arcade/<game>.scores`. When you get a high score, type your 3 initials and press Enter. To reset a table, delete its file.
+Each game keeps its top 10 scores in `~/.console_arcade/<game>.scores`. When you get a high score, type your 3 initials and press Enter. To reset a table, delete its file. `<game>.plays` counts how often you started the game.
 
 ## Notes
 

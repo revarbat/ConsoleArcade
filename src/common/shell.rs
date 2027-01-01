@@ -189,6 +189,7 @@ fn draw_quit(scr: &mut Screen, blink: bool) {
 /// Plays until the player goes back to the title (Some) or quits (None).
 fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
     let mut g = (info.make)(ctx.scr.w, ctx.scr.h, super::seed());
+    scores::count_play(info.id);
     let mut size = (ctx.scr.w, ctx.scr.h);
     let mut sfx = vec![Sfx::Start];
     let (mut paused, mut quitting, mut over_for, mut name): (bool, bool, u32, Option<String>) = (false, false, 0, None);
@@ -217,6 +218,7 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
                 // a short wait, so fire held down at the end doesn't skip the game over screen
                 Key::Char(b' ') if over_for > 45 && name.is_none() => {
                     g = (info.make)(size.0, size.1, super::seed());
+                    scores::count_play(info.id);
                     (over_for, paused) = (0, false);
                     sfx.push(Sfx::Start);
                 }
