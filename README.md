@@ -32,9 +32,9 @@ The games run on macOS and Linux. They do not run on Windows, because they use `
 
 ## Play
 
-Choose a game with ↑ ↓ (or `w` `s`) and press Space or Enter. The games you play most are at the top. Each game has its own title screen and its own high score table.
+Choose a game with ↑ ↓, or type the first letters of its name, and press Space or Enter. The games you play most are at the top. Each game has its own title screen and its own high score table.
 
-These keys work in every game:
+These keys work in every game (in the menu, letters spell names, so `w` `a` `s` `d` are not arrows there):
 
 | Key | Action |
 |-----|--------|

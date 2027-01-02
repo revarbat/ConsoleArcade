@@ -49,7 +49,7 @@ fn terminal(name: &str, (w, h): (u32, u32), env: &[(&str, &str)], cmd: &str, key
 
 #[test]
 fn menu_to_game_and_back() {
-    let out = terminal("menu", (80, 24), &[], "$ARCADE", &["x", "\x1b[A", "s", "w", "\x1b[B", " ", "x", " ", "\x1b[C", " ", "p", "p", "q", "y", "q", "q"]);
+    let out = terminal("menu", (80, 24), &[], "$ARCADE", &["x", "\x1b[A", "\x1b[B", " ", "x", " ", "\x1b[C", " ", "p", "p", "q", "y", "q", "q"]);
     for want in ["METEORS", "CRYPT", "HIGH SCORES", "none yet", "press SPACE to start", "P A U S E D", "QUIT THIS GAME?"] { assert!(out.contains(want), "no {want:?}"); }
     assert!(out.contains("\x1b[38;5;"), "256 colours");
     assert!(out.contains("\x1b[?1049h") && out.contains("\x1b[?1049l") && out.contains("\x1b[?25h"), "the screen is put back as it was");
@@ -58,7 +58,7 @@ fn menu_to_game_and_back() {
 
 #[test]
 fn the_most_played_game_is_on_top() {
-    let out = terminal("plays", (80, 24), &[], "$ARCADE", &["s", "s", " ", " ", "q", "y", "q", "q"]);
+    let out = terminal("plays", (80, 24), &[], "$ARCADE", &["b", "u", " ", " ", "q", "y", "q", "q"]);
     let menus: Vec<&str> = out.split("\x1b[H").filter(|f| f.contains("SENTINEL") && f.contains("BURROW")).collect();
     let above = |f: &str| f.find("BURROW") < f.find("SENTINEL");
     let last = menus[menus.len() - 1];

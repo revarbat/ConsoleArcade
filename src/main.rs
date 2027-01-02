@@ -25,14 +25,26 @@ fn list() -> Vec<(&'static Info, u32)> {
     games.into_iter().map(|g| (g, scores::best(&scores::load(g.id)))).collect()
 }
 
-/// Pick a game with the arrows, start it with space or Enter.
+/// Adds a letter to what was typed, and finds the first game that starts with it.
+/// If none does, the letter starts a new name.
+fn find(typed: &mut String, c: u8, names: &[&str]) -> Option<usize> {
+    typed.push(c.to_ascii_lowercase() as char);
+    let hit = |t: &str| names.iter().position(|n| n.to_lowercase().starts_with(t));
+    hit(typed).or_else(|| {
+        typed.drain(..typed.len() - 1);
+        hit(typed)
+    })
+}
+
+/// Pick a game with the arrows or the first letters of its name, start it with space or Enter.
 fn menu(ctx: &mut Ctx) {
     let mut games = list();
     let mut sel = 0;
+    let (mut typed, mut typed_at) = (String::new(), 0);
     loop {
         let Some(keys) = ctx.frame() else { return };
         for k in keys {
-            match k.wasd() {
+            match k { // no wasd here: the letters spell names
                 Key::Up => sel = (sel + games.len() - 1) % games.len(),
                 Key::Down => sel = (sel + 1) % games.len(),
                 Key::Char(b' ' | b'\r') => {
@@ -41,7 +53,13 @@ fn menu(ctx: &mut Ctx) {
                     games = list();
                     sel = games.iter().position(|g| g.0.id == played.id).unwrap_or(0); // stay on it, wherever it went
                 }
-                Key::Char(b'q' | b'Q') => return,
+                Key::Char(b'q' | b'Q') => return, // so no game's name can have a q near its start
+                Key::Char(c) if c.is_ascii_alphanumeric() => {
+                    if ctx.tick - typed_at > 30 { typed.clear(); } // a second's rest starts a new name
+                    typed_at = ctx.tick;
+                    let names: Vec<&str> = games.iter().map(|g| g.0.name).collect();
+                    if let Some(i) = find(&mut typed, c, &names) { sel = i; }
+                }
                 _ => {}
             }
         }
@@ -56,7 +74,20 @@ fn menu(ctx: &mut Ctx) {
             let col = if i == sel { if tick / 8 % 2 == 0 { C_YELLOW } else { C_ORANGE } } else { C_TEXT };
             scr.put_center(10 + i as i32, &line, col);
         }
-        scr.put_center(scr.h as i32 - 2, "arrows/ws choose   space play   q quit", C_DIM);
+        scr.put_center(scr.h as i32 - 2, "arrows or type a name   space play   q quit", C_DIM);
         ctx.present(&[]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_finds_a_game() {
+        let mut typed = String::new();
+        let mut key = |c| find(&mut typed, c, &["Sentinel", "Swarm", "Crypt"]);
+        assert_eq!([key(b's'), key(b'W'), key(b'a')], [Some(0), Some(1), Some(1)]);
+        assert_eq!([key(b'c'), key(b'x'), key(b's')], [Some(2), None, Some(0)], "a wrong letter starts a new name");
     }
 }
