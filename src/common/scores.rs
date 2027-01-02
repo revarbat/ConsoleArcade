@@ -48,11 +48,13 @@ pub fn qualifies(t: &Table, score: u32) -> bool {
     score > 0 && (t.len() < LEN || score > t[LEN - 1].0)
 }
 
-/// Sorted high to low; on a tie the older score stays above.
-pub fn add(t: &mut Table, score: u32, name: String) {
+/// Sorted high to low; on a tie the older score stays above. Returns the row the new score is on.
+pub fn add(t: &mut Table, score: u32, name: String) -> usize {
+    let row = t.iter().filter(|e| e.0 >= score).count();
     t.push((score, name));
     t.sort_by(|a, b| b.0.cmp(&a.0)); // stable sort keeps tie order
     t.truncate(LEN);
+    row
 }
 
 pub fn best(t: &Table) -> u32 { t.first().map_or(0, |e| e.0) }
@@ -65,6 +67,7 @@ mod tests {
     fn high_score_table() {
         let mut t = parse("500 AAA\n900 BBB\njunk line\njunk\n500 CCC\n");
         assert_eq!(t, vec![(900, "BBB".into()), (500, "AAA".into()), (500, "CCC".into())]);
+        assert_eq!([add(&mut t, 500, "TIE".into()), add(&mut t, 700, "MID".into()), add(&mut t, 950, "TOP".into())], [3, 1, 0]);
         for i in 0..20 { add(&mut t, 1000 + i, "ZZZ".into()); }
         assert_eq!(t.len(), 10);
         assert!(!qualifies(&t, 1010) && qualifies(&t, 1011) && !qualifies(&vec![], 0));

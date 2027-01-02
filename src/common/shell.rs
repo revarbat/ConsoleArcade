@@ -117,12 +117,13 @@ pub fn run(info: &Info, ctx: &mut Ctx) -> Exit {
     }
 }
 
-fn draw_scores(scr: &mut Screen, table: &Table, y: i32, rows: usize) {
+/// The high scores, with row `mark` in gold.
+fn draw_scores(scr: &mut Screen, table: &Table, y: i32, rows: usize, mark: usize) {
     scr.put_center(y, "HIGH SCORES", C_CYAN);
     if table.is_empty() { scr.put_center(y + 1, "none yet", C_DIM); }
     for (i, (score, name)) in table.iter().take(rows).enumerate() {
         let line = format!("{:>2}. {:<3} {:>7}", i + 1, name, score);
-        scr.put_center(y + 1 + i as i32, &line, if i == 0 { C_GOLD } else { C_TEXT });
+        scr.put_center(y + 1 + i as i32, &line, if i == mark { C_GOLD } else { C_TEXT });
     }
 }
 
@@ -143,7 +144,7 @@ fn title(info: &Info, ctx: &mut Ctx, table: &Table) -> Option<bool> {
             scr.put_center(2 + i as i32, line, C_RAINBOW[(i + tick as usize / 4) % C_RAINBOW.len()]);
         }
         scr.put_center(7, info.tagline, C_LIGHT_CYAN);
-        draw_scores(scr, table, 9, scr.h.saturating_sub(14));
+        draw_scores(scr, table, 9, scr.h.saturating_sub(14), 0);
         let h = scr.h as i32;
         scr.put_center(h - 3, info.help, C_TEXT);
         scr.put_center(h - 2, "wasd = arrows   p pause   q back", C_DIM);
@@ -193,6 +194,7 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
     let mut size = (ctx.scr.w, ctx.scr.h);
     let mut sfx = vec![Sfx::Start];
     let (mut paused, mut quitting, mut over_for, mut name): (bool, bool, u32, Option<String>) = (false, false, 0, None);
+    let mut mark = 0; // the gold row: this game's score if it is in the table, else the best
     loop {
         let keys = ctx.frame()?;
         if (ctx.scr.w, ctx.scr.h) != size {
@@ -202,7 +204,7 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
         for k in keys {
             if let (Some(n), Key::Char(c)) = (&mut name, k) {
                 if type_name(n, c) {
-                    scores::add(table, g.score(), std::mem::take(n));
+                    mark = scores::add(table, g.score(), std::mem::take(n));
                     scores::save(info.id, table);
                     name = None;
                 }
@@ -219,7 +221,7 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
                 Key::Char(b' ') if over_for > 45 && name.is_none() => {
                     g = (info.make)(size.0, size.1, super::seed());
                     scores::count_play(info.id);
-                    (over_for, paused) = (0, false);
+                    (over_for, paused, mark) = (0, false, 0);
                     sfx.push(Sfx::Start);
                 }
                 k if !paused && over_for == 0 => g.key(k.wasd()),
@@ -228,7 +230,10 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
         }
         if !paused && !quitting { g.update(&mut sfx); }
         if g.over() {
-            if over_for == 0 && scores::qualifies(table, g.score()) { name = Some(String::new()); }
+            if over_for == 0 && scores::qualifies(table, g.score()) {
+                name = Some(String::new());
+                mark = usize::MAX; // none, until it is in the table
+            }
             over_for += 1;
             quitting = false; // it ended in the same frame as the q
         }
@@ -254,7 +259,7 @@ fn play(info: &Info, ctx: &mut Ctx, table: &mut Table) -> Option<()> {
                 Some(n) => scr.put_center(y + 3, &format!("NEW HIGH SCORE!  Your initials: {:_<3}  (Enter)", n), if blink { C_YELLOW } else { C_ORANGE }),
                 None => scr.put_center(y + 3, "space = play again    q = title", C_TEXT),
             }
-            draw_scores(scr, table, y + 5, rows);
+            draw_scores(scr, table, y + 5, rows, mark);
         }
         ctx.present(&sfx);
         sfx.clear();
@@ -381,6 +386,34 @@ mod tests {
         see("stub hi 70.");
         press(b"\x03"); // and from a game
         assert_eq!(shell.join().unwrap(), [true, false, false]);
+    }
+
+    #[test]
+    fn your_new_high_score_is_the_gold_one() {
+        const OVER: Info = Info { id: "gold-test", make: |_, _, _| Box::new(Stub { over: true }), ..STUB };
+        scores::save(OVER.id, &vec![(90, "TOP".into()), (50, "LOW".into())]);
+        let (tx, rx) = mpsc::channel();
+        let paper = Paper::default();
+        let mut ctx = Ctx::new(rx, None, 256);
+        (ctx.size, ctx.out, ctx.scr) = (|| (80, 24), Box::new(paper.clone()), Screen::new(80, 24));
+        let shell = std::thread::spawn(move || { run(&OVER, &mut ctx); });
+        // presses the keys, then waits until a frame shows this row in gold
+        let gold = |keys: &[u8], row: &str| {
+            for &k in keys { tx.send(Key::Char(k)).unwrap(); }
+            let want = format!("\x1b[38;5;{C_GOLD}m{row}");
+            assert!((0..300).any(|_| {
+                std::thread::sleep(FRAME / 3);
+                String::from_utf8_lossy(&paper.0.lock().unwrap()).contains(&want)
+            }), "no gold {row:?}");
+            paper.0.lock().unwrap().clear();
+        };
+        gold(b"", " 1. TOP      90");
+        tx.send(Key::Char(b' ')).unwrap();
+        std::thread::sleep(FRAME * 10); // the game is over at once, and asks for initials
+        gold(b"me\r", " 2. ME       70");
+        gold(b"q", " 1. TOP      90"); // the title shows the best again
+        tx.send(Key::Char(3)).unwrap();
+        shell.join().unwrap();
     }
 
     #[test]
